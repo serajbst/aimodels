@@ -1,25 +1,243 @@
+
 <!DOCTYPE html>
 <html lang="hi">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Developer AI - Hand Gesture 3D Viewer</title>
+<meta name="theme-color" content="#050812">
+<title>DEVELOPER AI - 3D Hand Gesture Viewer</title>
+
 <style>
-  * { box-sizing: border-box; }
-  html, body { margin:0; width:100%; height:100%; overflow:hidden; background:#050812; font-family:Arial,sans-serif; }
-  #video { position:fixed; inset:0; width:100%; height:100%; object-fit:cover; transform:scaleX(-1); z-index:0; }
-  #threeCanvas, #handCanvas { position:fixed; inset:0; width:100%; height:100%; pointer-events:none; }
-  #threeCanvas { z-index:1; }
-  #handCanvas { z-index:2; }
-  #shade { position:fixed; inset:0; z-index:1; pointer-events:none; background:radial-gradient(ellipse at center, transparent 35%, rgba(0,0,0,.32) 100%); }
-  #hud { position:fixed; z-index:5; top:14px; left:14px; color:#dfffee; background:rgba(3,12,22,.72); border:1px solid rgba(0,255,190,.45); border-radius:12px; padding:10px 13px; font-size:12px; line-height:1.6; backdrop-filter:blur(8px); }
-  #status { position:fixed; z-index:5; bottom:16px; left:50%; transform:translateX(-50%); color:#eafff8; background:rgba(3,12,22,.78); border:1px solid rgba(0,255,190,.45); border-radius:20px; padding:9px 16px; font-size:12px; white-space:nowrap; max-width:92vw; overflow:hidden; text-overflow:ellipsis; }
-  #modelName { color:#00ffc3; font-weight:bold; }
-  #help { position:fixed; z-index:5; right:14px; top:14px; max-width:250px; color:#fff; background:rgba(3,12,22,.72); border:1px solid rgba(255,255,255,.18); border-radius:12px; padding:11px 13px; font-size:12px; line-height:1.55; backdrop-filter:blur(8px); }
-  #startButton { position:fixed; z-index:10; left:50%; top:50%; transform:translate(-50%,-50%); border:0; border-radius:12px; padding:14px 22px; background:#00d7a2; color:#00130e; font-weight:700; font-size:16px; cursor:pointer; box-shadow:0 8px 35px #00d7a255; }
-  #startButton.hidden { display:none; }
-  @media(max-width:600px) { #help { top:auto; bottom:62px; right:10px; max-width:190px; font-size:10px; } #hud { top:10px; left:10px; font-size:10px; } #status { bottom:10px; font-size:10px; } }
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #050812;
+  font-family: Arial, sans-serif;
+}
+
+#video {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+  z-index: 0;
+}
+
+#shade {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 30%,
+    rgba(0,0,0,.38) 100%
+  );
+}
+
+#threeCanvas,
+#handCanvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#threeCanvas {
+  z-index: 2;
+}
+
+#handCanvas {
+  z-index: 3;
+}
+
+.panel {
+  position: fixed;
+  z-index: 10;
+  color: #eafff8;
+  background: rgba(3,12,22,.78);
+  border: 1px solid rgba(0,255,190,.42);
+  border-radius: 13px;
+  padding: 12px 15px;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+#hud {
+  top: 14px;
+  left: 14px;
+  min-width: 180px;
+}
+
+#hud b {
+  color: #00ffc3;
+  font-size: 15px;
+}
+
+#help {
+  top: 14px;
+  right: 14px;
+  max-width: 260px;
+}
+
+#help b {
+  color: #00ffc3;
+  font-size: 14px;
+}
+
+#modelName {
+  color: #00ffc3;
+  font-weight: bold;
+}
+
+#status {
+  position: fixed;
+  z-index: 12;
+  bottom: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 92%;
+  padding: 10px 17px;
+  text-align: center;
+  color: white;
+  background: rgba(3,12,22,.85);
+  border: 1px solid rgba(0,255,190,.5);
+  border-radius: 25px;
+  font-size: 12px;
+}
+
+#startButton {
+  position: fixed;
+  z-index: 20;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%,-50%);
+  border: none;
+  border-radius: 12px;
+  padding: 16px 28px;
+  background: #00d7a2;
+  color: #00130e;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+  box-shadow: 0 8px 35px #00ffc355;
+}
+
+#startButton:disabled {
+  opacity: .6;
+  cursor: wait;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.controls {
+  position: fixed;
+  z-index: 11;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.controls button {
+  padding: 10px 16px;
+  border: 1px solid #00ffc3;
+  border-radius: 9px;
+  background: rgba(3,12,22,.88);
+  color: #00ffc3;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.controls button:active {
+  background: #00ffc3;
+  color: #00130e;
+}
+
+@media(max-width:600px) {
+  #hud {
+    top: 9px;
+    left: 9px;
+    min-width: 140px;
+    padding: 8px 10px;
+    font-size: 10px;
+  }
+
+  #hud b {
+    font-size: 12px;
+  }
+
+  #help {
+    top: auto;
+    bottom: 120px;
+    right: 9px;
+    max-width: 175px;
+    padding: 9px;
+    font-size: 10px;
+    line-height: 1.5;
+  }
+
+  #help b {
+    font-size: 12px;
+  }
+
+  #status {
+    bottom: 65px;
+    font-size: 10px;
+    padding: 8px 12px;
+  }
+
+  .controls {
+    bottom: 12px;
+    gap: 6px;
+    width: 100%;
+    justify-content: center;
+  }
+
+  .controls button {
+    padding: 9px 12px;
+    font-size: 11px;
+  }
+
+  #startButton {
+    font-size: 14px;
+    padding: 14px 22px;
+  }
+}
+
+@media(max-height:500px) {
+  #help {
+    top: 10px;
+    bottom: auto;
+  }
+
+  #status {
+    bottom: 55px;
+  }
+
+  .controls {
+    bottom: 8px;
+  }
+}
 </style>
+
 <script type="importmap">
 {
   "imports": {
@@ -29,38 +247,80 @@
 }
 </script>
 </head>
+
 <body>
+
 <video id="video" autoplay muted playsinline></video>
+
+<div id="shade"></div>
+
 <canvas id="threeCanvas"></canvas>
 <canvas id="handCanvas"></canvas>
-<div id="shade"></div>
-<div id="hud">
+
+<div id="hud" class="panel">
   <b>DEVELOPER AI</b><br>
-  कैमरा: <span id="cameraState">बंद</span><br>
-  हाथ: <span id="handsState">0</span><br>
-  मॉडल: <span id="modelName">कोई नहीं</span>
+  CAMERA: <span id="cameraState">बंद</span><br>
+  HANDS: <span id="handsState">0</span><br>
+  MODELS: <span id="loadedState">0/6</span><br>
+  MODEL: <span id="modelName">कोई नहीं</span>
 </div>
-<div id="help">
-  <b>हाथ के इशारे</b><br>
-  पहला हाथ: तर्जनी + बीच वाली उँगली मिलाएँ, फिर अलग करें → मॉडल खुलेगा।<br>
-  दूसरा हाथ: मुट्ठी बंद करें, फिर खोलें → अगला मॉडल।
+
+<div id="help" class="panel">
+  <b>HAND GESTURE CONTROL</b><br>
+  <br>
+  <b>पहला हाथ:</b><br>
+  तर्जनी + बीच वाली उँगली मिलाएँ और फिर अलग करें।<br>
+  <br>
+  <b>दूसरा हाथ:</b><br>
+  मुट्ठी बंद करें और फिर हथेली खोलें।<br>
+  <br>
+  <b>Manual:</b> नीचे दिए बटन से भी मॉडल बदलें।
 </div>
-<div id="status">कैमरा शुरू करने के लिए बटन दबाएँ</div>
+
+<div id="status">कैमरा शुरू करने के लिए START CAMERA दबाएँ</div>
+
 <button id="startButton">START CAMERA</button>
 
+<div class="controls">
+  <button id="prevButton">◀ PREVIOUS</button>
+  <button id="nextButton">NEXT ▶</button>
+</div>
+
 <script type="module">
+
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+import {
+  HandLandmarker,
+  FilesetResolver
+} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+
+/* ===============================
+   ELEMENTS
+================================ */
 
 const video = document.getElementById("video");
-const statusEl = document.getElementById("status");
 const startButton = document.getElementById("startButton");
+
+const statusEl = document.getElementById("status");
 const cameraState = document.getElementById("cameraState");
 const handsState = document.getElementById("handsState");
+const loadedState = document.getElementById("loadedState");
 const modelName = document.getElementById("modelName");
+
 const handCanvas = document.getElementById("handCanvas");
 const handCtx = handCanvas.getContext("2d");
+
+const prevButton = document.getElementById("prevButton");
+const nextButton = document.getElementById("nextButton");
+
+/* ===============================
+   MODEL FILES
+
+   इन 6 GLB फाइलों को index.html
+   के साथ एक ही फोल्डर में रखें।
+================================ */
 
 const MODEL_FILES = [
   "armored_fire_dragon_-_image_to_stl_-_snapshapy.glb",
@@ -71,324 +331,970 @@ const MODEL_FILES = [
   "viburnum_opulus_roseum.glb"
 ];
 
-const MODEL_LABELS = ["Fire Dragon", "Japanese Maple", "Old Tree", "Purple Lilies", "Velociraptor", "Viburnum"];
-const models = [];
-let activeIndex = -1;
+const MODEL_LABELS = [
+  "Fire Dragon",
+  "Japanese Maple",
+  "Old Tree",
+  "Purple Lilies",
+  "Velociraptor",
+  "Viburnum"
+];
+
+const models = new Array(MODEL_FILES.length).fill(null);
+
+/* ===============================
+   GLOBAL VARIABLES
+================================ */
+
+let renderer = null;
+let scene = null;
+let camera = null;
+let modelBox = null;
 let landmarker = null;
-let renderer, scene, camera, modelBox;
+let cameraStream = null;
+
+let activeIndex = -1;
 let lastVideoTime = -1;
+let lastGestureTime = 0;
+
 let firstGestureArmed = false;
 let secondFistSeen = false;
-let lastGestureTime = 0;
-let firstHandPresent = false;
+
+let animationStarted = false;
+let loadingStarted = false;
+
+const GESTURE_COOLDOWN = 900;
+
+/* ===============================
+   STATUS
+================================ */
+
+function setStatus(message) {
+  statusEl.textContent = message;
+}
+
+/* ===============================
+   RESPONSIVE CANVAS
+================================ */
 
 function resizeCanvases() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  handCanvas.width = Math.round(innerWidth * dpr);
-  handCanvas.height = Math.round(innerHeight * dpr);
-  handCanvas.style.width = innerWidth + "px";
-  handCanvas.style.height = innerHeight + "px";
-  handCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-resizeCanvases();
-window.addEventListener("resize", () => {
-  resizeCanvases();
-  if (renderer && camera) {
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
-  }
-});
 
-function setStatus(message) { statusEl.textContent = message; }
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+
+  const dpr = Math.min(
+    window.devicePixelRatio || 1,
+    2
+  );
+
+  handCanvas.width = Math.round(width * dpr);
+  handCanvas.height = Math.round(height * dpr);
+
+  handCanvas.style.width = width + "px";
+  handCanvas.style.height = height + "px";
+
+  handCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (renderer && camera) {
+
+    renderer.setPixelRatio(dpr);
+    renderer.setSize(width, height);
+
+    camera.aspect = width / height;
+
+    camera.position.z =
+      width / height < 0.65 ? 8.3 :
+      width / height < 1 ? 7.2 : 6.2;
+
+    camera.updateProjectionMatrix();
+  }
+}
+
+window.addEventListener("resize", resizeCanvases);
+
+resizeCanvases();
+
+/* ===============================
+   THREE JS INITIALIZATION
+================================ */
 
 function initThree() {
+
+  if (renderer) return;
+
   renderer = new THREE.WebGLRenderer({
     canvas: document.getElementById("threeCanvas"),
     alpha: true,
     antialias: true,
     powerPreference: "high-performance"
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(innerWidth, innerHeight);
+
+  renderer.setPixelRatio(
+    Math.min(window.devicePixelRatio || 1, 2)
+  );
+
+  renderer.setSize(
+    window.innerWidth,
+    window.innerHeight
+  );
+
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.15;
 
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 100);
-  camera.position.set(0, 0, 6.2);
 
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x27304a, 2.1));
-  const keyLight = new THREE.DirectionalLight(0xffffff, 2.6);
+  camera = new THREE.PerspectiveCamera(
+    38,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    100
+  );
+
+  scene.add(
+    new THREE.HemisphereLight(
+      0xffffff,
+      0x27304a,
+      2.1
+    )
+  );
+
+  const keyLight = new THREE.DirectionalLight(
+    0xffffff,
+    2.6
+  );
+
   keyLight.position.set(3, 5, 6);
   scene.add(keyLight);
-  const fillLight = new THREE.DirectionalLight(0x72dfff, 1.1);
+
+  const fillLight = new THREE.DirectionalLight(
+    0x72dfff,
+    1.1
+  );
+
   fillLight.position.set(-4, 1, 3);
   scene.add(fillLight);
 
-  // Fixed transparent display box in the centre of the screen.
+  const rimLight = new THREE.PointLight(
+    0x00ffc3,
+    1.8,
+    12
+  );
+
+  rimLight.position.set(0, 3, -2);
+  scene.add(rimLight);
+
+  /* DISPLAY BOX */
+
   modelBox = new THREE.Group();
+
   scene.add(modelBox);
 
-  const boxGeometry = new THREE.BoxGeometry(2.7, 2.7, 2.7);
+  const boxGeometry = new THREE.BoxGeometry(
+    2.7,
+    2.7,
+    2.7
+  );
+
   const boxEdges = new THREE.EdgesGeometry(boxGeometry);
+
   const boxLines = new THREE.LineSegments(
     boxEdges,
-    new THREE.LineBasicMaterial({ color: 0x00ffc3, transparent: true, opacity: 0.72 })
+    new THREE.LineBasicMaterial({
+      color: 0x00ffc3,
+      transparent: true,
+      opacity: 0.85
+    })
   );
+
   modelBox.add(boxLines);
 
   const innerFrame = new THREE.Mesh(
     new THREE.BoxGeometry(2.68, 2.68, 2.68),
-    new THREE.MeshBasicMaterial({ color: 0x00ffc3, transparent: true, opacity: 0.025, side: THREE.BackSide })
+    new THREE.MeshBasicMaterial({
+      color: 0x00ffc3,
+      transparent: true,
+      opacity: 0.025,
+      side: THREE.BackSide
+    })
   );
+
   modelBox.add(innerFrame);
+
+  resizeCanvases();
 }
 
+/* ===============================
+   LOAD 3D MODELS
+================================ */
+
 function loadModels() {
+
   return new Promise((resolve) => {
+
     const loader = new GLTFLoader();
+
     let completed = 0;
+    let loaded = 0;
+
     MODEL_FILES.forEach((file, index) => {
+
+      const fileURL = new URL(
+        file,
+        window.location.href
+      ).href;
+
       loader.load(
-        "./" + encodeURIComponent(file),
+
+        fileURL,
+
         (gltf) => {
+
           const root = gltf.scene;
+
           root.updateMatrixWorld(true);
+
           const bounds = new THREE.Box3().setFromObject(root);
+
           const size = new THREE.Vector3();
           const center = new THREE.Vector3();
+
           bounds.getSize(size);
           bounds.getCenter(center);
+
+          /* Center model */
+
           root.position.sub(center);
 
-          const maxDimension = Math.max(size.x, size.y, size.z, 0.0001);
-          // Every model is normalized to the same visual footprint.
+          /* Normalize model size */
+
+          const maxDimension = Math.max(
+            size.x,
+            size.y,
+            size.z,
+            0.0001
+          );
+
           const fitScale = 1.72 / maxDimension;
+
           root.scale.setScalar(fitScale);
+
           root.visible = false;
+
           modelBox.add(root);
+
           models[index] = root;
+
+          loaded++;
+
           console.log("MODEL LOADED:", file);
+
           finishOne();
+
         },
-        undefined,
+
+        (progress) => {
+
+          if (progress.total > 0) {
+
+            const percent = Math.round(
+              progress.loaded / progress.total * 100
+            );
+
+            console.log(
+              file,
+              percent + "%"
+            );
+          }
+
+        },
+
         (error) => {
-          console.error("MODEL LOAD FAILED:", file, error);
+
+          console.error(
+            "MODEL LOAD FAILED:",
+            file,
+            error
+          );
+
           models[index] = null;
+
           finishOne();
+
         }
+
       );
+
     });
 
     function finishOne() {
+
       completed++;
-      if (completed === MODEL_FILES.length) resolve();
+
+      loadedState.textContent =
+        loaded + "/" + MODEL_FILES.length;
+
+      setStatus(
+        "3D मॉडल लोड हो रहे हैं: " +
+        completed + "/" + MODEL_FILES.length
+      );
+
+      if (completed === MODEL_FILES.length) {
+
+        resolve(loaded);
+
+      }
     }
+
   });
 }
+
+/* ===============================
+   SHOW MODEL
+================================ */
 
 function showModel(index) {
+
   if (!models[index]) {
-    setStatus("यह 3D मॉडल लोड नहीं हुआ: " + MODEL_LABELS[index]);
+
+    setStatus(
+      "यह मॉडल उपलब्ध नहीं है: " +
+      MODEL_LABELS[index]
+    );
+
     return;
   }
+
   activeIndex = index;
-  models.forEach((model, i) => { if (model) model.visible = i === activeIndex; });
-  modelName.textContent = MODEL_LABELS[activeIndex];
-  setStatus("3D मॉडल खुला: " + MODEL_LABELS[activeIndex]);
+
+  models.forEach((model, i) => {
+
+    if (model) {
+      model.visible = i === activeIndex;
+    }
+
+  });
+
+  modelName.textContent = MODEL_LABELS[index];
+
+  setStatus(
+    "3D मॉडल खुला: " + MODEL_LABELS[index]
+  );
 }
+
+/* ===============================
+   NEXT MODEL
+================================ */
 
 function nextModel() {
-  if (!models.some(Boolean)) return;
-  for (let step = 1; step <= MODEL_FILES.length; step++) {
-    const candidate = (activeIndex + step + MODEL_FILES.length) % MODEL_FILES.length;
-    if (models[candidate]) {
-      showModel(candidate);
-      return;
-    }
-  }
-}
 
-// Palm-size normalized distance makes the gesture work at different camera distances.
-function palmUnit(lm) {
-  return Math.max(Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y), 0.0001);
-}
-function fingerTipGap(lm) {
-  return Math.hypot(lm[8].x - lm[12].x, lm[8].y - lm[12].y) / palmUnit(lm);
-}
-function isFist(lm) {
-  const wrist = lm[0];
-  const tips = [8, 12, 16, 20];
-  const joints = [5, 9, 13, 17];
-  let folded = 0;
-  for (let i = 0; i < tips.length; i++) {
-    const tipDistance = Math.hypot(lm[tips[i]].x - wrist.x, lm[tips[i]].y - wrist.y);
-    const baseDistance = Math.hypot(lm[joints[i]].x - wrist.x, lm[joints[i]].y - wrist.y);
-    if (tipDistance < baseDistance * 1.45) folded++;
-  }
-  return folded >= 3;
-}
-function isOpenHand(lm) {
-  const wrist = lm[0];
-  const tips = [8, 12, 16, 20];
-  const joints = [5, 9, 13, 17];
-  let extended = 0;
-  for (let i = 0; i < tips.length; i++) {
-    const tipDistance = Math.hypot(lm[tips[i]].x - wrist.x, lm[tips[i]].y - wrist.y);
-    const baseDistance = Math.hypot(lm[joints[i]].x - wrist.x, lm[joints[i]].y - wrist.y);
-    if (tipDistance > baseDistance * 1.55) extended++;
-  }
-  return extended >= 3;
-}
-
-const CONNECTIONS = [
-  [0,1],[1,2],[2,3],[3,4], [0,5],[5,6],[6,7],[7,8],
-  [5,9],[9,10],[10,11],[11,12], [9,13],[13,14],[14,15],[15,16],
-  [13,17],[17,18],[18,19],[19,20],[0,17]
-];
-function drawHandSkeleton(hands) {
-  handCtx.clearRect(0, 0, innerWidth, innerHeight);
-  hands.forEach((lm) => {
-    const pts = lm.map(p => ({ x: (1 - p.x) * innerWidth, y: p.y * innerHeight }));
-    handCtx.lineWidth = 2;
-    handCtx.strokeStyle = "rgba(0,255,190,.8)";
-    handCtx.shadowColor = "#00ffc3";
-    handCtx.shadowBlur = 5;
-    CONNECTIONS.forEach(([a,b]) => {
-      handCtx.beginPath();
-      handCtx.moveTo(pts[a].x, pts[a].y);
-      handCtx.lineTo(pts[b].x, pts[b].y);
-      handCtx.stroke();
-    });
-    handCtx.shadowBlur = 0;
-    pts.forEach((p, i) => {
-      handCtx.beginPath();
-      handCtx.arc(p.x, p.y, i === 0 ? 4 : 3, 0, Math.PI * 2);
-      handCtx.fillStyle = i === 8 || i === 12 ? "#ffcc33" : "#00ffc3";
-      handCtx.fill();
-    });
-  });
-}
-
-function handleGestures(hands) {
-  const now = performance.now();
-  if (hands.length === 0) {
-    firstHandPresent = false;
-    firstGestureArmed = false;
-    secondFistSeen = false;
+  if (!models.some(Boolean)) {
+    setStatus("अभी कोई मॉडल लोड नहीं हुआ है।");
     return;
   }
 
-  // Hand 1: touch index + middle fingertips, then spread them to open the viewer.
-  const first = hands[0];
-  firstHandPresent = true;
+  for (
+    let step = 1;
+    step <= MODEL_FILES.length;
+    step++
+  ) {
+
+    const candidate =
+      (activeIndex + step + MODEL_FILES.length) %
+      MODEL_FILES.length;
+
+    if (models[candidate]) {
+
+      showModel(candidate);
+      return;
+
+    }
+
+  }
+}
+
+/* ===============================
+   PREVIOUS MODEL
+================================ */
+
+function previousModel() {
+
+  if (!models.some(Boolean)) {
+    setStatus("अभी कोई मॉडल लोड नहीं हुआ है।");
+    return;
+  }
+
+  for (
+    let step = 1;
+    step <= MODEL_FILES.length;
+    step++
+  ) {
+
+    const candidate =
+      (activeIndex - step + MODEL_FILES.length * 2) %
+      MODEL_FILES.length;
+
+    if (models[candidate]) {
+
+      showModel(candidate);
+      return;
+
+    }
+
+  }
+}
+
+nextButton.addEventListener("click", nextModel);
+prevButton.addEventListener("click", previousModel);
+
+/* ===============================
+   HAND GESTURE DETECTION
+================================ */
+
+/* Palm normalized size */
+
+function palmUnit(lm) {
+
+  return Math.max(
+    Math.hypot(
+      lm[0].x - lm[9].x,
+      lm[0].y - lm[9].y
+    ),
+    0.0001
+  );
+
+}
+
+/* Index + middle finger gap */
+
+function fingerTipGap(lm) {
+
+  return Math.hypot(
+    lm[8].x - lm[12].x,
+    lm[8].y - lm[12].y
+  ) / palmUnit(lm);
+
+}
+
+/* Closed fist detection */
+
+function isFist(lm) {
+
+  const wrist = lm[0];
+
+  const tips = [8, 12, 16, 20];
+  const pipJoints = [6, 10, 14, 18];
+
+  let folded = 0;
+
+  for (let i = 0; i < tips.length; i++) {
+
+    const tipDistance = Math.hypot(
+      lm[tips[i]].x - wrist.x,
+      lm[tips[i]].y - wrist.y
+    );
+
+    const jointDistance = Math.hypot(
+      lm[pipJoints[i]].x - wrist.x,
+      lm[pipJoints[i]].y - wrist.y
+    );
+
+    if (tipDistance < jointDistance * 1.12) {
+      folded++;
+    }
+
+  }
+
+  return folded >= 3;
+
+}
+
+/* Open palm detection */
+
+function isOpenHand(lm) {
+
+  const wrist = lm[0];
+
+  const tips = [8, 12, 16, 20];
+  const pipJoints = [6, 10, 14, 18];
+
+  let extended = 0;
+
+  for (let i = 0; i < tips.length; i++) {
+
+    const tipDistance = Math.hypot(
+      lm[tips[i]].x - wrist.x,
+      lm[tips[i]].y - wrist.y
+    );
+
+    const jointDistance = Math.hypot(
+      lm[pipJoints[i]].x - wrist.x,
+      lm[pipJoints[i]].y - wrist.y
+    );
+
+    if (tipDistance > jointDistance * 1.25) {
+      extended++;
+    }
+
+  }
+
+  return extended >= 3;
+
+}
+
+/* ===============================
+   HAND SKELETON
+================================ */
+
+const CONNECTIONS = [
+
+  [0,1],[1,2],[2,3],[3,4],
+
+  [0,5],[5,6],[6,7],[7,8],
+
+  [5,9],[9,10],[10,11],[11,12],
+
+  [9,13],[13,14],[14,15],[15,16],
+
+  [13,17],[17,18],[18,19],[19,20],
+
+  [0,17]
+
+];
+
+function drawHandSkeleton(hands) {
+
+  handCtx.clearRect(
+    0,
+    0,
+    window.innerWidth,
+    window.innerHeight
+  );
+
+  hands.forEach((lm) => {
+
+    const pts = lm.map(p => ({
+
+      x: (1 - p.x) * window.innerWidth,
+      y: p.y * window.innerHeight
+
+    }));
+
+    handCtx.lineWidth = 2;
+
+    handCtx.strokeStyle = "rgba(0,255,190,.85)";
+    handCtx.shadowColor = "#00ffc3";
+    handCtx.shadowBlur = 5;
+
+    CONNECTIONS.forEach(([a, b]) => {
+
+      handCtx.beginPath();
+
+      handCtx.moveTo(
+        pts[a].x,
+        pts[a].y
+      );
+
+      handCtx.lineTo(
+        pts[b].x,
+        pts[b].y
+      );
+
+      handCtx.stroke();
+
+    });
+
+    handCtx.shadowBlur = 0;
+
+    pts.forEach((p, i) => {
+
+      handCtx.beginPath();
+
+      handCtx.arc(
+        p.x,
+        p.y,
+        i === 0 ? 5 : 3,
+        0,
+        Math.PI * 2
+      );
+
+      handCtx.fillStyle =
+        i === 8 || i === 12
+          ? "#ffcc33"
+          : "#00ffc3";
+
+      handCtx.fill();
+
+    });
+
+  });
+
+}
+
+/* ===============================
+   GESTURE CONTROLLER
+
+   Hand 1 = Pinch and spread
+   Hand 2 = Fist and open palm
+================================ */
+
+function handleGestures(result) {
+
+  const now = performance.now();
+
+  const landmarks = result.landmarks || [];
+
+  if (landmarks.length === 0) {
+
+    firstGestureArmed = false;
+    secondFistSeen = false;
+
+    return;
+  }
+
+  /*
+    Hand ordering is stabilized using
+    MediaPipe handedness labels.
+  */
+
+  const hands = landmarks.map((lm, index) => ({
+
+    lm,
+
+    side:
+      result.handedness?.[index]?.[0]?.categoryName ||
+      String(index)
+
+  }));
+
+  hands.sort((a, b) =>
+    a.side.localeCompare(b.side)
+  );
+
+  /* FIRST HAND */
+
+  const first = hands[0].lm;
+
   const gap = fingerTipGap(first);
-  if (gap < 0.24) firstGestureArmed = true;
-  if (firstGestureArmed && gap > 0.48 && now - lastGestureTime > 800) {
+
+  if (gap < 0.24) {
+
+    firstGestureArmed = true;
+
+  }
+
+  if (
+    firstGestureArmed &&
+    gap > 0.48 &&
+    now - lastGestureTime > GESTURE_COOLDOWN
+  ) {
+
     firstGestureArmed = false;
     lastGestureTime = now;
-    if (activeIndex === -1) showModel(0);
-    else setStatus("3D मॉडल खुला है — दूसरे हाथ से अगला मॉडल बदलें");
+
+    if (activeIndex === -1) {
+
+      showModel(0);
+
+    } else {
+
+      setStatus(
+        "मॉडल खुला है। दूसरे हाथ से अगला मॉडल बदलें।"
+      );
+
+    }
+
   }
 
-  // Hand 2: a closed fist followed by an open palm advances to the next model.
+  /* SECOND HAND */
+
   if (hands.length >= 2) {
-    const second = hands[1];
+
+    const second = hands[1].lm;
+
     const fist = isFist(second);
     const open = isOpenHand(second);
-    if (fist) secondFistSeen = true;
-    if (secondFistSeen && open && now - lastGestureTime > 850) {
-      secondFistSeen = false;
-      lastGestureTime = now;
-      if (activeIndex === -1) showModel(0);
-      else nextModel();
+
+    if (fist) {
+
+      secondFistSeen = true;
+
     }
+
+    if (
+      secondFistSeen &&
+      open &&
+      now - lastGestureTime > GESTURE_COOLDOWN
+    ) {
+
+      secondFistSeen = false;
+
+      lastGestureTime = now;
+
+      if (activeIndex === -1) {
+
+        showModel(0);
+
+      } else {
+
+        nextModel();
+
+      }
+
+    }
+
   } else {
+
     secondFistSeen = false;
+
   }
+
 }
+
+/* ===============================
+   RENDER LOOP
+================================ */
 
 function renderLoop() {
-  requestAnimationFrame(renderLoop);
-  if (!renderer || !scene || !camera) return;
 
-  if (landmarker && video.readyState >= 2 && video.currentTime !== lastVideoTime) {
-    lastVideoTime = video.currentTime;
-    try {
-      const result = landmarker.detectForVideo(video, performance.now());
-      const hands = result.landmarks || [];
-      handsState.textContent = String(hands.length);
-      drawHandSkeleton(hands);
-      handleGestures(hands);
-    } catch (error) {
-      console.error("HAND TRACKING ERROR:", error);
-      setStatus("हाथ पहचानने में समस्या: " + error.message);
-    }
+  requestAnimationFrame(renderLoop);
+
+  if (!renderer || !scene || !camera) {
+    return;
   }
+
+  /* Hand detection */
+
+  if (
+    landmarker &&
+    video.readyState >= 2 &&
+    video.currentTime !== lastVideoTime
+  ) {
+
+    lastVideoTime = video.currentTime;
+
+    try {
+
+      const result = landmarker.detectForVideo(
+        video,
+        performance.now()
+      );
+
+      const hands = result.landmarks || [];
+
+      handsState.textContent = String(hands.length);
+
+      drawHandSkeleton(hands);
+
+      handleGestures(result);
+
+    } catch (error) {
+
+      console.error("HAND TRACKING ERROR:", error);
+
+      setStatus(
+        "हाथ पहचानने में समस्या: " + error.message
+      );
+
+    }
+
+  }
+
+  /* 3D display animation */
 
   if (modelBox) {
-    modelBox.rotation.y += 0.002;
-    modelBox.rotation.x = Math.sin(performance.now() * 0.00025) * 0.025;
+
+    modelBox.rotation.y += 0.0015;
+
+    modelBox.rotation.x =
+      Math.sin(performance.now() * 0.00025) * 0.025;
+
   }
-  if (models[activeIndex]) {
+
+  if (activeIndex >= 0 && models[activeIndex]) {
+
     models[activeIndex].rotation.y += 0.004;
+
   }
+
   renderer.render(scene, camera);
+
 }
 
+/* ===============================
+   START CAMERA
+================================ */
+
 async function start() {
-  startButton.classList.add("hidden");
+
+  if (loadingStarted) return;
+
+  loadingStarted = true;
+
+  startButton.disabled = true;
+  startButton.textContent = "STARTING...";
+
   try {
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+
+      throw new Error(
+        "कैमरा उपलब्ध नहीं है। HTTPS या localhost पर वेबसाइट खोलें।"
+      );
+
+    }
+
     setStatus("कैमरा चालू हो रहा है...");
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }
-    });
-    video.srcObject = stream;
+
+    cameraStream =
+      await navigator.mediaDevices.getUserMedia({
+
+        audio: false,
+
+        video: {
+
+          facingMode: "user",
+
+          width: {
+            ideal: 1280
+          },
+
+          height: {
+            ideal: 720
+          },
+
+          frameRate: {
+            ideal: 30,
+            max: 30
+          }
+
+        }
+
+      });
+
+    video.srcObject = cameraStream;
+
     await new Promise((resolve, reject) => {
-      if (video.readyState >= 1) resolve();
-      else {
+
+      if (video.readyState >= 1) {
+
+        resolve();
+
+      } else {
+
         video.onloadedmetadata = resolve;
+
         video.onerror = reject;
+
       }
+
     });
+
     await video.play();
+
     cameraState.textContent = "चालू";
+
     initThree();
 
-    setStatus("3D मॉडल लोड हो रहे हैं (0/6)...");
+    setStatus("3D मॉडल लोड हो रहे हैं...");
+
     const modelPromise = loadModels();
 
     setStatus("हाथ पहचान प्रणाली तैयार हो रही है...");
-    const vision = await FilesetResolver.forVisionTasks(
-      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-    );
-    landmarker = await HandLandmarker.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
-      },
-      runningMode: "VIDEO",
-      numHands: 2,
-      minHandDetectionConfidence: 0.6,
-      minHandPresenceConfidence: 0.6,
-      minTrackingConfidence: 0.6
-    });
 
-    await modelPromise;
-    const loadedCount = models.filter(Boolean).length;
-    setStatus(`तैयार! ${loadedCount}/6 मॉडल लोड हुए। पहले हाथ से 2 उँगलियाँ मिलाकर अलग करें।`);
-    renderLoop();
+    const vision = await FilesetResolver.forVisionTasks(
+
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+
+    );
+
+    landmarker = await HandLandmarker.createFromOptions(
+
+      vision,
+
+      {
+
+        baseOptions: {
+
+          modelAssetPath:
+
+            "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+
+          delegate: "GPU"
+
+        },
+
+        runningMode: "VIDEO",
+
+        numHands: 2,
+
+        minHandDetectionConfidence: 0.6,
+
+        minHandPresenceConfidence: 0.6,
+
+        minTrackingConfidence: 0.6
+
+      }
+
+    );
+
+    const loadedCount = await modelPromise;
+
+    setStatus(
+
+      "तैयार! " + loadedCount +
+      "/6 मॉडल लोड हुए। हाथ से कंट्रोल शुरू करें।"
+
+    );
+
+    if (!animationStarted) {
+
+      animationStarted = true;
+
+      renderLoop();
+
+    }
+
+    startButton.classList.add("hidden");
+
   } catch (error) {
+
     console.error("START ERROR:", error);
-    setStatus("त्रुटि: " + error.message);
+
+    setStatus(
+      "त्रुटि: " + error.message
+    );
+
+    if (cameraStream) {
+
+      cameraStream.getTracks().forEach(track => track.stop());
+
+      cameraStream = null;
+
+    }
+
+    video.srcObject = null;
+
+    cameraState.textContent = "बंद";
+
+    startButton.disabled = false;
     startButton.textContent = "TRY AGAIN";
+
     startButton.classList.remove("hidden");
+
+    loadingStarted = false;
+
   }
+
 }
 
+/* ===============================
+   START BUTTON
+================================ */
+
 startButton.addEventListener("click", start);
+
 </script>
+
 </body>
 </html>
