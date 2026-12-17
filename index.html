@@ -1,12 +1,14 @@
 
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>developer AI - Hand Gesture 3D</title>
+<title>Developer AI - 3D Hand Control</title>
 
 <style>
+* { box-sizing: border-box; }
+
 html, body {
   margin: 0;
   padding: 0;
@@ -17,20 +19,51 @@ html, body {
 }
 
 #video {
-  position: absolute;
-  width: 100vw;
-  height: 100vh;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
   transform: scaleX(-1);
 }
 
-#c {
-  position: absolute;
-  top: 0;
-  left: 0;
+#c, #drawCanvas {
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+
+#c { z-index: 2; }
+#drawCanvas { z-index: 3; }
+
+#debug {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 10;
+  padding: 12px;
+  color: #00ff88;
+  background: rgba(0,0,0,.75);
+  border: 1px solid #00ff88;
+  border-radius: 10px;
+  font: 13px Arial;
+  line-height: 1.7;
+}
+
+#clearBtn {
+  position: fixed;
+  right: 15px;
+  top: 15px;
+  z-index: 11;
+  padding: 12px 18px;
+  border: 0;
+  border-radius: 8px;
+  color: white;
+  background: #e63946;
+  font-weight: bold;
+  cursor: pointer;
 }
 </style>
 
@@ -47,12 +80,20 @@ html, body {
 <body>
 
 <video id="video" autoplay muted playsinline></video>
+
 <canvas id="c"></canvas>
+<canvas id="drawCanvas"></canvas>
+
+<div id="debug">DEVELOPER AI STARTING...</div>
+
+<button id="clearBtn">CLEAR DRAWING</button>
 
 <script type="module">
 
 import * as THREE from "three";
-import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+
+import { GLTFLoader } from
+"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
 
 import {
   HandLandmarker,
@@ -60,13 +101,67 @@ import {
 } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 
 const video = document.getElementById("video");
+const debug = document.getElementById("debug");
 
+const drawCanvas = document.getElementById("drawCanvas");
+const ctx = drawCanvas.getContext("2d");
+
+let drawing = false;
+let lastPoint = null;
+
+function resizeDrawing() {
+  drawCanvas.width = window.innerWidth * devicePixelRatio;
+  drawCanvas.height = window.innerHeight * devicePixelRatio;
+
+  drawCanvas.style.width = window.innerWidth + "px";
+  drawCanvas.style.height = window.innerHeight + "px";
+
+  ctx.setTransform(
+    devicePixelRatio, 0, 0,
+    devicePixelRatio, 0, 0
+  );
+
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = "#00ffcc";
+}
+
+resizeDrawing();
+
+window.addEventListener("resize", resizeDrawing);
+
+function clearDrawing() {
+  ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  drawing = false;
+  lastPoint = null;
+}
+
+document.getElementById("clearBtn").onclick = clearDrawing;
+
+// AIR DRAWING
+function drawLine(point) {
+
+  if (!lastPoint) {
+    lastPoint = point;
+    drawing = true;
+    return;
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(lastPoint.x, lastPoint.y);
+  ctx.lineTo(point.x, point.y);
+  ctx.stroke();
+
+  lastPoint = point;
+}
+
+// CAMERA + AI
 async function start() {
 
 try {
 
-  // CAMERA START
-  console.log("Starting camera...");
+  debug.innerHTML = "Starting Camera...";
 
   const stream = await navigator.mediaDevices.getUserMedia({
     video: {
@@ -86,8 +181,6 @@ try {
 
   await video.play();
 
-  console.log("Camera started:", video.videoWidth, video.videoHeight);
-
   // THREE JS
   const renderer = new THREE.WebGLRenderer({
     canvas: document.getElementById("c"),
@@ -95,31 +188,33 @@ try {
     antialias: true
   });
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 
   const scene = new THREE.Scene();
 
   const camera = new THREE.PerspectiveCamera(
     50,
-    window.innerWidth / window.innerHeight,
+    innerWidth / innerHeight,
     0.1,
     100
   );
 
   camera.position.z = 5;
 
-  scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+  scene.add(new THREE.AmbientLight(0xffffff, 1.5));
 
   const light = new THREE.DirectionalLight(0xffffff, 2);
   light.position.set(2, 3, 4);
   scene.add(light);
 
-  window.addEventListener("resize", () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
+  function resize3D() {
+    camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-  });
+    renderer.setSize(innerWidth, innerHeight);
+  }
+
+  window.addEventListener("resize", resize3D);
+  resize3D();
 
   // 3D MODEL FILES
   const files = {
@@ -134,11 +229,10 @@ try {
   const models = {};
   const loader = new GLTFLoader();
 
-  // LOAD MODELS
   for (const [key, file] of Object.entries(files)) {
 
     loader.load(
-      "/aimodel/" + encodeURIComponent(file),
+      "./" + encodeURIComponent(file),
 
       (gltf) => {
 
@@ -146,7 +240,6 @@ try {
 
         const box = new THREE.Box3().setFromObject(root);
         const size = box.getSize(new THREE.Vector3());
-
         const center = box.getCenter(new THREE.Vector3());
 
         root.position.sub(center);
@@ -164,20 +257,19 @@ try {
         scene.add(wrapper);
         models[key] = wrapper;
 
-        console.log("Model loaded:", file);
+        console.log("MODEL LOADED:", file);
 
       },
 
       undefined,
 
-      (error) => {
-        console.error("MODEL ERROR:", file, error);
-      }
+      error => console.error("MODEL ERROR:", file, error)
     );
+
   }
 
-  // MEDIAPIPE INITIALIZATION
-  console.log("Loading MediaPipe...");
+  // MEDIAPIPE
+  debug.innerHTML = "Loading Hand AI...";
 
   const vision = await FilesetResolver.forVisionTasks(
     "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
@@ -188,38 +280,48 @@ try {
     {
       baseOptions: {
         modelAssetPath:
-          "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
       },
-
       runningMode: "VIDEO",
       numHands: 2
     }
   );
 
-  console.log("MediaPipe ready!");
-  console.log("Developer AI started!");
+  console.log("DEVELOPER AI READY");
 
-  // FINGER COUNT
-  const countFingers = (lm) => {
-
-    return [[8,6],[12,10],[16,14],[20,18]]
-      .filter(([tip, base]) => lm[tip].y < lm[base].y)
-      .length;
-
-  };
-
+  // FINGER DETECTION
   const dist = (a, b) => {
     return Math.hypot(a.x - b.x, a.y - b.y);
   };
 
-  const thumbOpen = (lm) => {
-    return dist(lm[4], lm[17]) >
-           dist(lm[3], lm[17]);
-  };
+  function fingerStates(lm) {
 
-  const countAll = (lm) => {
-    return countFingers(lm) + (thumbOpen(lm) ? 1 : 0);
-  };
+    const wrist = lm[0];
+
+    return [
+      dist(lm[8], wrist) > dist(lm[6], wrist) * 1.12,
+      dist(lm[12], wrist) > dist(lm[10], wrist) * 1.12,
+      dist(lm[16], wrist) > dist(lm[14], wrist) * 1.12,
+      dist(lm[20], wrist) > dist(lm[18], wrist) * 1.12
+    ];
+
+  }
+
+  function thumbOpen(lm) {
+
+    return dist(lm[4], lm[5]) >
+           dist(lm[3], lm[5]) * 1.15;
+
+  }
+
+  function countAll(lm) {
+
+    const fingers = fingerStates(lm);
+
+    return fingers.filter(Boolean).length +
+      (thumbOpen(lm) ? 1 : 0);
+
+  }
 
   let current = null;
   let lastTime = -1;
@@ -230,95 +332,132 @@ try {
     requestAnimationFrame(loop);
 
     if (
-      video.readyState >= 2 &&
-      video.videoWidth > 0 &&
-      video.currentTime !== lastTime
+      video.readyState < 2 ||
+      video.currentTime === lastTime
     ) {
+      renderer.render(scene, camera);
+      return;
+    }
 
-      lastTime = video.currentTime;
+    lastTime = video.currentTime;
 
-      try {
+    try {
 
-        const res = landmarker.detectForVideo(
-          video,
-          performance.now()
-        );
+      const res = landmarker.detectForVideo(
+        video,
+        performance.now()
+      );
 
-        let rightPos = null;
-        let rightScale = 1;
-        let choice = null;
-        let hide = false;
+      const hands = res.landmarks;
 
-        res.landmarks.forEach((lm, i) => {
+      let rightPos = null;
+      let rightScale = 1;
+      let choice = null;
+      let hide = false;
+      let drawActive = false;
 
-          const label =
-            res.handednesses[i][0].categoryName;
+      // FIRST HAND: MODEL + DRAW CONTROL
+      if (hands.length > 0) {
 
-          // User's right hand
-          const isUserRight = label === "Left";
+        const lm = hands[0];
+        const fingers = fingerStates(lm);
+        const total = countAll(lm);
 
-          if (isUserRight) {
+        choice = total === 0 ? 6 : total;
 
-            const fingers = countAll(lm);
+        rightPos = {
+          x: 1 - lm[9].x,
+          y: lm[9].y
+        };
 
-            choice = fingers === 0 ? 6 : fingers;
+        rightScale = dist(lm[0], lm[9]) * 12;
 
-            rightPos = {
-              x: 1 - lm[9].x,
-              y: lm[9].y
-            };
+        // ONLY INDEX FINGER EXTENDED = DRAW
+        drawActive =
+          fingers[0] &&
+          !fingers[1] &&
+          !fingers[2] &&
+          !fingers[3];
 
-            rightScale = dist(lm[0], lm[9]) * 12;
+        if (drawActive) {
 
-          }
+          const point = {
+            x: (1 - lm[8].x) * innerWidth,
+            y: lm[8].y * innerHeight
+          };
 
-          // Other hand open = hide model
-          else if (countAll(lm) === 5) {
+          drawLine(point);
 
-            hide = true;
+        } else {
 
-          }
-
-        });
-
-        if (hide) {
-          current = null;
-        } else if (choice !== null) {
-          current = choice;
-        }
-
-        // SHOW SELECTED MODEL
-        for (const key in models) {
-
-          models[key].visible =
-            String(current) === key && !!rightPos;
-
-        }
-
-        // MOVE AND ROTATE MODEL
-        if (current && rightPos && models[current]) {
-
-          const model = models[current];
-
-          model.position.set(
-            (rightPos.x - 0.5) * 6,
-            -(rightPos.y - 0.5) * 4.5,
-            0
-          );
-
-          model.scale.setScalar(
-            model.userData.norm * rightScale
-          );
-
-          model.rotation.y += 0.02;
+          drawing = false;
+          lastPoint = null;
 
         }
 
-      } catch (error) {
+      } else {
 
-        console.error("HAND DETECTION ERROR:", error);
+        drawing = false;
+        lastPoint = null;
 
       }
+
+      // SECOND OPEN HAND = HIDE + CLEAR
+      if (hands.length > 1) {
+
+        if (countAll(hands[1]) === 5) {
+          hide = true;
+          clearDrawing();
+        }
+
+      }
+
+      if (hide) {
+        current = null;
+      } else if (choice !== null) {
+        current = choice;
+      }
+
+      // MODEL VISIBILITY
+      for (const key in models) {
+
+        models[key].visible =
+          String(current) === key && !!rightPos && !hide;
+
+      }
+
+      // MODEL POSITION + ROTATION
+      if (current && rightPos && models[current] && !hide) {
+
+        const model = models[current];
+
+        model.position.set(
+          (rightPos.x - 0.5) * 6,
+          -(rightPos.y - 0.5) * 4.5,
+          0
+        );
+
+        model.scale.setScalar(
+          model.userData.norm * rightScale
+        );
+
+        model.rotation.y += 0.02;
+
+      }
+
+      debug.innerHTML =
+        "<b>DEVELOPER AI</b><br>" +
+        "Status: RUNNING<br>" +
+        "Hands: " + hands.length + "<br>" +
+        "Fingers: " +
+        (hands.length ? countAll(hands[0]) : 0) + "<br>" +
+        "Selected Model: " + (current || "None") + "<br>" +
+        "Air Drawing: " + (drawActive ? "ON" : "OFF") + "<br>" +
+        "Models Loaded: " + Object.keys(models).length + "/6";
+
+    } catch (error) {
+
+      console.error("DETECTION ERROR:", error);
 
     }
 
@@ -330,8 +469,10 @@ try {
 
 } catch (error) {
 
-  console.error("developer AI START ERROR:", error);
-  alert("developer AI Error: " + error.message);
+  console.error("DEVELOPER AI ERROR:", error);
+
+  debug.innerHTML =
+    "ERROR: " + error.message;
 
 }
 
@@ -340,6 +481,5 @@ try {
 start();
 
 </script>
-
 </body>
 </html>
