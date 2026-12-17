@@ -4,18 +4,18 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Developer AI - 3D Hand Control</title>
+<title>Developer AI - Hand Tracking 3D</title>
 
 <style>
 * { box-sizing: border-box; }
 
 html, body {
   margin: 0;
-  padding: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
   background: #000;
+  font-family: Arial, sans-serif;
 }
 
 #video {
@@ -27,7 +27,7 @@ html, body {
   transform: scaleX(-1);
 }
 
-#c, #drawCanvas {
+#c, #handCanvas, #drawCanvas {
   position: fixed;
   inset: 0;
   width: 100%;
@@ -36,34 +36,49 @@ html, body {
 }
 
 #c { z-index: 2; }
-#drawCanvas { z-index: 3; }
+#handCanvas { z-index: 3; }
+#drawCanvas { z-index: 4; }
 
 #debug {
   position: fixed;
-  top: 12px;
-  left: 12px;
+  top: 10px;
+  left: 10px;
   z-index: 10;
-  padding: 12px;
   color: #00ff88;
-  background: rgba(0,0,0,.75);
+  background: rgba(0,0,0,.78);
+  padding: 10px 13px;
   border: 1px solid #00ff88;
-  border-radius: 10px;
-  font: 13px Arial;
+  border-radius: 9px;
+  font-size: 12px;
   line-height: 1.7;
+  pointer-events: none;
 }
 
-#clearBtn {
+#clear {
   position: fixed;
-  right: 15px;
-  top: 15px;
-  z-index: 11;
-  padding: 12px 18px;
-  border: 0;
-  border-radius: 8px;
-  color: white;
+  top: 12px;
+  right: 12px;
+  z-index: 12;
+  padding: 12px 15px;
   background: #e63946;
+  color: white;
+  border: none;
+  border-radius: 8px;
   font-weight: bold;
-  cursor: pointer;
+}
+
+#status {
+  position: fixed;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  background: #000b;
+  color: #00ff88;
+  padding: 8px 14px;
+  border-radius: 20px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 </style>
 
@@ -82,18 +97,20 @@ html, body {
 <video id="video" autoplay muted playsinline></video>
 
 <canvas id="c"></canvas>
+<canvas id="handCanvas"></canvas>
 <canvas id="drawCanvas"></canvas>
 
 <div id="debug">DEVELOPER AI STARTING...</div>
+<div id="status">INITIALIZING AI</div>
 
-<button id="clearBtn">CLEAR DRAWING</button>
+<button id="clear">CLEAR DRAWING</button>
 
 <script type="module">
 
 import * as THREE from "three";
 
 import { GLTFLoader } from
-"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js";
+"three/addons/loaders/GLTFLoader.js";
 
 import {
   HandLandmarker,
@@ -102,97 +119,277 @@ import {
 
 const video = document.getElementById("video");
 const debug = document.getElementById("debug");
+const status = document.getElementById("status");
+
+const handCanvas = document.getElementById("handCanvas");
+const handCtx = handCanvas.getContext("2d");
 
 const drawCanvas = document.getElementById("drawCanvas");
-const ctx = drawCanvas.getContext("2d");
+const drawCtx = drawCanvas.getContext("2d");
 
-let drawing = false;
 let lastPoint = null;
+let landmarker = null;
+let renderer, scene, camera;
 
-function resizeDrawing() {
-  drawCanvas.width = window.innerWidth * devicePixelRatio;
-  drawCanvas.height = window.innerHeight * devicePixelRatio;
+let current = null;
+let lastTime = -1;
 
-  drawCanvas.style.width = window.innerWidth + "px";
-  drawCanvas.style.height = window.innerHeight + "px";
+// =====================================
+// HAND CONNECTIONS - 21 LANDMARKS
+// =====================================
 
-  ctx.setTransform(
-    devicePixelRatio, 0, 0,
-    devicePixelRatio, 0, 0
-  );
+const HAND_CONNECTIONS = [
+  [0,1],[1,2],[2,3],[3,4],
+  [0,5],[5,6],[6,7],[7,8],
+  [5,9],[9,10],[10,11],[11,12],
+  [9,13],[13,14],[14,15],[15,16],
+  [13,17],[17,18],[18,19],[19,20],
+  [0,17]
+];
 
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-  ctx.lineWidth = 5;
-  ctx.strokeStyle = "#00ffcc";
+// =====================================
+// CANVAS RESIZE
+// =====================================
+
+function resizeCanvas() {
+
+  const w = innerWidth;
+  const h = innerHeight;
+
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+
+  [handCanvas, drawCanvas].forEach(canvas => {
+
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+
+    canvas.style.width = w + "px";
+    canvas.style.height = h + "px";
+
+  });
+
+  handCtx.setTransform(dpr,0,0,dpr,0,0);
+  drawCtx.setTransform(dpr,0,0,dpr,0,0);
+
+  handCtx.lineCap = "round";
+  handCtx.lineJoin = "round";
+
+  drawCtx.lineCap = "round";
+  drawCtx.lineJoin = "round";
+
+  drawCtx.lineWidth = 5;
+  drawCtx.strokeStyle = "#00ffcc";
+
 }
 
-resizeDrawing();
+resizeCanvas();
 
-window.addEventListener("resize", resizeDrawing);
+window.addEventListener("resize", () => {
+  resizeCanvas();
+  if (renderer) resize3D();
+});
+
+// =====================================
+// CLEAR DRAWING
+// =====================================
 
 function clearDrawing() {
-  ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
-  drawing = false;
+
+  drawCtx.clearRect(0,0,innerWidth,innerHeight);
   lastPoint = null;
+
 }
 
-document.getElementById("clearBtn").onclick = clearDrawing;
+document.getElementById("clear").onclick = clearDrawing;
 
+// =====================================
+// VIDEO COORDINATE MAPPING
+// MATCHES OBJECT-FIT COVER + MIRROR
+// =====================================
+
+function getScreenPoint(lm) {
+
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+
+  const w = innerWidth;
+  const h = innerHeight;
+
+  const scale = Math.max(w / vw, h / vh);
+
+  const displayW = vw * scale;
+  const displayH = vh * scale;
+
+  const offsetX = (w - displayW) / 2;
+  const offsetY = (h - displayH) / 2;
+
+  return {
+    x: w - (lm.x * displayW + offsetX),
+    y: lm.y * displayH + offsetY
+  };
+
+}
+
+// =====================================
+// DRAW HAND SKELETON
+// =====================================
+
+function drawSkeleton(allHands) {
+
+  handCtx.clearRect(0,0,innerWidth,innerHeight);
+
+  allHands.forEach((lm, handIndex) => {
+
+    const points = lm.map(getScreenPoint);
+
+    // GREEN CONNECTION LINES
+    handCtx.lineWidth = 3;
+    handCtx.strokeStyle = "#00ff00";
+    handCtx.shadowColor = "#00ff00";
+    handCtx.shadowBlur = 5;
+
+    HAND_CONNECTIONS.forEach(([a,b]) => {
+
+      handCtx.beginPath();
+
+      handCtx.moveTo(
+        points[a].x,
+        points[a].y
+      );
+
+      handCtx.lineTo(
+        points[b].x,
+        points[b].y
+      );
+
+      handCtx.stroke();
+
+    });
+
+    handCtx.shadowBlur = 0;
+
+    // RED / GREEN LANDMARK POINTS
+    points.forEach((point,index) => {
+
+      handCtx.beginPath();
+
+      handCtx.arc(
+        point.x,
+        point.y,
+        index === 0 ? 4 : 5,
+        0,
+        Math.PI * 2
+      );
+
+      handCtx.fillStyle =
+        index === 0 ? "#ff3333" : "#00ff88";
+
+      handCtx.fill();
+
+      handCtx.lineWidth = 1.5;
+      handCtx.strokeStyle = "#ffffff";
+      handCtx.stroke();
+
+    });
+
+  });
+
+}
+
+// =====================================
 // AIR DRAWING
+// =====================================
+
 function drawLine(point) {
 
   if (!lastPoint) {
     lastPoint = point;
-    drawing = true;
     return;
   }
 
-  ctx.beginPath();
-  ctx.moveTo(lastPoint.x, lastPoint.y);
-  ctx.lineTo(point.x, point.y);
-  ctx.stroke();
+  drawCtx.beginPath();
+
+  drawCtx.moveTo(lastPoint.x,lastPoint.y);
+  drawCtx.lineTo(point.x,point.y);
+
+  drawCtx.stroke();
 
   lastPoint = point;
+
 }
 
-// CAMERA + AI
-async function start() {
+// =====================================
+// DISTANCE
+// =====================================
 
-try {
+function distance(a,b) {
 
-  debug.innerHTML = "Starting Camera...";
+  return Math.hypot(
+    a.x-b.x,
+    a.y-b.y
+  );
 
-  const stream = await navigator.mediaDevices.getUserMedia({
-    video: {
-      facingMode: "user",
-      width: { ideal: 1280 },
-      height: { ideal: 720 }
-    },
-    audio: false
+}
+
+// =====================================
+// FINGER DETECTION
+// =====================================
+
+function getFingers(lm) {
+
+  const wrist = lm[0];
+
+  const pairs = [
+    [8,6],
+    [12,10],
+    [16,14],
+    [20,18]
+  ];
+
+  return pairs.map(([tip,pip]) => {
+
+    return distance(lm[tip],wrist) >
+           distance(lm[pip],wrist) * 1.12;
+
   });
 
-  video.srcObject = stream;
+}
 
-  await new Promise((resolve, reject) => {
-    video.onloadedmetadata = resolve;
-    video.onerror = reject;
-  });
+function thumbOpen(lm) {
 
-  await video.play();
+  return distance(lm[4],lm[5]) >
+         distance(lm[3],lm[5]) * 1.15;
 
-  // THREE JS
-  const renderer = new THREE.WebGLRenderer({
+}
+
+function countFingers(lm) {
+
+  const fingers = getFingers(lm);
+
+  return fingers.filter(Boolean).length +
+         (thumbOpen(lm) ? 1 : 0);
+
+}
+
+// =====================================
+// THREE JS INITIALIZATION
+// =====================================
+
+function initThree() {
+
+  renderer = new THREE.WebGLRenderer({
     canvas: document.getElementById("c"),
     alpha: true,
     antialias: true
   });
 
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(
+    Math.min(devicePixelRatio || 1, 2)
+  );
 
-  const scene = new THREE.Scene();
+  scene = new THREE.Scene();
 
-  const camera = new THREE.PerspectiveCamera(
+  camera = new THREE.PerspectiveCamera(
     50,
     innerWidth / innerHeight,
     0.1,
@@ -201,285 +398,407 @@ try {
 
   camera.position.z = 5;
 
-  scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+  scene.add(
+    new THREE.AmbientLight(0xffffff,1.5)
+  );
 
-  const light = new THREE.DirectionalLight(0xffffff, 2);
-  light.position.set(2, 3, 4);
+  const light = new THREE.DirectionalLight(
+    0xffffff,2
+  );
+
+  light.position.set(2,3,4);
+
   scene.add(light);
 
-  function resize3D() {
-    camera.aspect = innerWidth / innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(innerWidth, innerHeight);
-  }
-
-  window.addEventListener("resize", resize3D);
   resize3D();
 
-  // 3D MODEL FILES
-  const files = {
-    1: "armored_fire_dragon_-_image_to_stl_-_snapshapy.glb",
-    2: "japanese_maple_tree.glb",
-    3: "low_poly_big_old_tree_3d_model_free.glb",
-    4: "purple_lilies.glb",
-    5: "velociraptor.glb",
-    6: "viburnum_opulus_roseum.glb"
-  };
+}
 
-  const models = {};
+function resize3D() {
+
+  if (!renderer || !camera) return;
+
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+
+  renderer.setSize(innerWidth,innerHeight);
+
+}
+
+// =====================================
+// LOAD SIX 3D MODELS
+// =====================================
+
+const files = {
+
+  1: "armored_fire_dragon_-_image_to_stl_-_snapshapy.glb",
+
+  2: "japanese_maple_tree.glb",
+
+  3: "low_poly_big_old_tree_3d_model_free.glb",
+
+  4: "purple_lilies.glb",
+
+  5: "velociraptor.glb",
+
+  6: "viburnum_opulus_roseum.glb"
+
+};
+
+const models = {};
+
+function loadModels() {
+
   const loader = new GLTFLoader();
 
-  for (const [key, file] of Object.entries(files)) {
+  for (const [key,file] of Object.entries(files)) {
 
     loader.load(
+
       "./" + encodeURIComponent(file),
 
-      (gltf) => {
+      gltf => {
 
         const root = gltf.scene;
 
         const box = new THREE.Box3().setFromObject(root);
+
         const size = box.getSize(new THREE.Vector3());
+
         const center = box.getCenter(new THREE.Vector3());
 
         root.position.sub(center);
 
         const wrapper = new THREE.Group();
+
         wrapper.add(root);
 
         const maxSize = Math.max(
-          size.x, size.y, size.z, 0.001
+          size.x,size.y,size.z,0.001
         );
 
         wrapper.userData.norm = 1 / maxSize;
+
         wrapper.visible = false;
 
         scene.add(wrapper);
+
         models[key] = wrapper;
 
-        console.log("MODEL LOADED:", file);
+        console.log("MODEL LOADED:",file);
 
       },
 
       undefined,
 
-      error => console.error("MODEL ERROR:", file, error)
+      error => {
+        console.error("MODEL ERROR:",file,error);
+      }
+
     );
 
   }
 
-  // MEDIAPIPE
-  debug.innerHTML = "Loading Hand AI...";
+}
 
-  const vision = await FilesetResolver.forVisionTasks(
-    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
-  );
+// =====================================
+// CAMERA + MEDIAPIPE
+// =====================================
 
-  const landmarker = await HandLandmarker.createFromOptions(
-    vision,
-    {
-      baseOptions: {
-        modelAssetPath:
-        "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
-      },
-      runningMode: "VIDEO",
-      numHands: 2
-    }
-  );
+async function start() {
 
-  console.log("DEVELOPER AI READY");
+  try {
 
-  // FINGER DETECTION
-  const dist = (a, b) => {
-    return Math.hypot(a.x - b.x, a.y - b.y);
-  };
+    status.textContent = "STARTING CAMERA";
 
-  function fingerStates(lm) {
+    const stream = await navigator.mediaDevices.getUserMedia({
 
-    const wrist = lm[0];
+      audio: false,
 
-    return [
-      dist(lm[8], wrist) > dist(lm[6], wrist) * 1.12,
-      dist(lm[12], wrist) > dist(lm[10], wrist) * 1.12,
-      dist(lm[16], wrist) > dist(lm[14], wrist) * 1.12,
-      dist(lm[20], wrist) > dist(lm[18], wrist) * 1.12
-    ];
+      video: {
+
+        facingMode: "user",
+
+        width: { ideal: 1280 },
+
+        height: { ideal: 720 }
+
+      }
+
+    });
+
+    video.srcObject = stream;
+
+    await new Promise((resolve,reject) => {
+
+      if (video.readyState >= 1) {
+        resolve();
+      } else {
+        video.onloadedmetadata = resolve;
+        video.onerror = reject;
+      }
+
+    });
+
+    await video.play();
+
+    console.log(
+      "CAMERA READY:",
+      video.videoWidth,
+      video.videoHeight
+    );
+
+    // THREE JS
+    initThree();
+
+    // MODELS
+    loadModels();
+
+    // MEDIAPIPE
+    status.textContent = "LOADING HAND AI";
+
+    const vision = await FilesetResolver.forVisionTasks(
+
+      "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+
+    );
+
+    landmarker = await HandLandmarker.createFromOptions(
+
+      vision,
+
+      {
+
+        baseOptions: {
+
+          modelAssetPath:
+
+          "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task"
+
+        },
+
+        runningMode: "VIDEO",
+
+        numHands: 2,
+
+        minHandDetectionConfidence: 0.5,
+
+        minHandPresenceConfidence: 0.5,
+
+        minTrackingConfidence: 0.5
+
+      }
+
+    );
+
+    console.log("MEDIAPIPE READY");
+
+    status.textContent = "HAND AI ACTIVE";
+
+    debug.innerHTML =
+      "DEVELOPER AI<br>HAND TRACKING READY";
+
+    loop();
+
+  } catch(error) {
+
+    console.error("START ERROR:",error);
+
+    status.textContent = "ERROR: " + error.message;
+
+    debug.textContent = "AI ERROR: " + error.message;
 
   }
 
-  function thumbOpen(lm) {
+}
 
-    return dist(lm[4], lm[5]) >
-           dist(lm[3], lm[5]) * 1.15;
+// =====================================
+// MAIN AI LOOP
+// =====================================
+
+function loop() {
+
+  requestAnimationFrame(loop);
+
+  if (
+    !landmarker ||
+    video.readyState < 2 ||
+    video.videoWidth === 0 ||
+    video.currentTime === lastTime
+  ) {
+
+    renderer.render(scene,camera);
+    return;
 
   }
 
-  function countAll(lm) {
+  lastTime = video.currentTime;
 
-    const fingers = fingerStates(lm);
+  try {
 
-    return fingers.filter(Boolean).length +
-      (thumbOpen(lm) ? 1 : 0);
+    const result = landmarker.detectForVideo(
+      video,
+      performance.now()
+    );
 
-  }
+    const hands = result.landmarks;
 
-  let current = null;
-  let lastTime = -1;
+    // DRAW BOTH HAND SKELETONS
+    drawSkeleton(hands);
 
-  // MAIN LOOP
-  function loop() {
+    let selectedHand = null;
+    let selectedPosition = null;
+    let selectedScale = 1;
+    let selectedChoice = null;
 
-    requestAnimationFrame(loop);
+    let hide = false;
+    let drawing = false;
 
-    if (
-      video.readyState < 2 ||
-      video.currentTime === lastTime
-    ) {
-      renderer.render(scene, camera);
-      return;
-    }
+    // FIRST HAND CONTROLS MODEL
+    if (hands.length > 0) {
 
-    lastTime = video.currentTime;
+      const lm = hands[0];
 
-    try {
+      const fingers = getFingers(lm);
 
-      const res = landmarker.detectForVideo(
-        video,
-        performance.now()
-      );
+      const total = countFingers(lm);
 
-      const hands = res.landmarks;
+      selectedHand = lm;
 
-      let rightPos = null;
-      let rightScale = 1;
-      let choice = null;
-      let hide = false;
-      let drawActive = false;
+      selectedChoice = total === 0 ? 6 : total;
 
-      // FIRST HAND: MODEL + DRAW CONTROL
-      if (hands.length > 0) {
+      selectedPosition = {
+        x: 1 - lm[9].x,
+        y: lm[9].y
+      };
 
-        const lm = hands[0];
-        const fingers = fingerStates(lm);
-        const total = countAll(lm);
+      selectedScale = distance(lm[0],lm[9]) * 12;
 
-        choice = total === 0 ? 6 : total;
+      // INDEX FINGER ONLY = AIR DRAW
+      drawing =
+        fingers[0] &&
+        !fingers[1] &&
+        !fingers[2] &&
+        !fingers[3];
 
-        rightPos = {
-          x: 1 - lm[9].x,
-          y: lm[9].y
-        };
+      if (drawing) {
 
-        rightScale = dist(lm[0], lm[9]) * 12;
-
-        // ONLY INDEX FINGER EXTENDED = DRAW
-        drawActive =
-          fingers[0] &&
-          !fingers[1] &&
-          !fingers[2] &&
-          !fingers[3];
-
-        if (drawActive) {
-
-          const point = {
-            x: (1 - lm[8].x) * innerWidth,
-            y: lm[8].y * innerHeight
-          };
-
-          drawLine(point);
-
-        } else {
-
-          drawing = false;
-          lastPoint = null;
-
-        }
+        drawLine(getScreenPoint(lm[8]));
 
       } else {
 
-        drawing = false;
         lastPoint = null;
 
       }
 
-      // SECOND OPEN HAND = HIDE + CLEAR
-      if (hands.length > 1) {
+    } else {
 
-        if (countAll(hands[1]) === 5) {
-          hide = true;
-          clearDrawing();
-        }
-
-      }
-
-      if (hide) {
-        current = null;
-      } else if (choice !== null) {
-        current = choice;
-      }
-
-      // MODEL VISIBILITY
-      for (const key in models) {
-
-        models[key].visible =
-          String(current) === key && !!rightPos && !hide;
-
-      }
-
-      // MODEL POSITION + ROTATION
-      if (current && rightPos && models[current] && !hide) {
-
-        const model = models[current];
-
-        model.position.set(
-          (rightPos.x - 0.5) * 6,
-          -(rightPos.y - 0.5) * 4.5,
-          0
-        );
-
-        model.scale.setScalar(
-          model.userData.norm * rightScale
-        );
-
-        model.rotation.y += 0.02;
-
-      }
-
-      debug.innerHTML =
-        "<b>DEVELOPER AI</b><br>" +
-        "Status: RUNNING<br>" +
-        "Hands: " + hands.length + "<br>" +
-        "Fingers: " +
-        (hands.length ? countAll(hands[0]) : 0) + "<br>" +
-        "Selected Model: " + (current || "None") + "<br>" +
-        "Air Drawing: " + (drawActive ? "ON" : "OFF") + "<br>" +
-        "Models Loaded: " + Object.keys(models).length + "/6";
-
-    } catch (error) {
-
-      console.error("DETECTION ERROR:", error);
+      lastPoint = null;
 
     }
 
-    renderer.render(scene, camera);
+    // SECOND OPEN HAND = HIDE MODEL
+    if (hands.length > 1) {
+
+      if (
+        countFingers(hands[1]) === 5 &&
+        thumbOpen(hands[1])
+      ) {
+
+        hide = true;
+
+      }
+
+    }
+
+    if (hide) {
+
+      current = null;
+
+    } else if (selectedChoice !== null) {
+
+      current = selectedChoice;
+
+    }
+
+    // MODEL VISIBILITY
+    for (const key in models) {
+
+      models[key].visible =
+
+        String(current) === key &&
+        !!selectedPosition &&
+        !hide;
+
+    }
+
+    // MODEL MOVEMENT
+    if (
+      current &&
+      selectedPosition &&
+      models[current] &&
+      !hide
+    ) {
+
+      const model = models[current];
+
+      model.position.set(
+
+        (selectedPosition.x - 0.5) * 6,
+
+        -(selectedPosition.y - 0.5) * 4.5,
+
+        0
+
+      );
+
+      model.scale.setScalar(
+        model.userData.norm * selectedScale
+      );
+
+      model.rotation.y += 0.02;
+
+    }
+
+    // DEBUG INFORMATION
+    debug.innerHTML =
+
+      "<b>DEVELOPER AI</b><br>" +
+
+      "Status: RUNNING<br>" +
+
+      "Hands: " + hands.length + "<br>" +
+
+      "Fingers: " +
+      (selectedHand ? countFingers(selectedHand) : 0) + "<br>" +
+
+      "Model: " + (current || "None") + "<br>" +
+
+      "Skeleton: " + (hands.length ? "ON" : "OFF") + "<br>" +
+
+      "Air Drawing: " + (drawing ? "ON" : "OFF") + "<br>" +
+
+      "Models: " + Object.keys(models).length + "/6";
+
+  } catch(error) {
+
+    console.error("HAND DETECTION ERROR:",error);
+
+    status.textContent = "HAND ERROR";
 
   }
 
-  loop();
-
-} catch (error) {
-
-  console.error("DEVELOPER AI ERROR:", error);
-
-  debug.innerHTML =
-    "ERROR: " + error.message;
+  renderer.render(scene,camera);
 
 }
 
-}
+// =====================================
+// START DEVELOPER AI
+// =====================================
 
 start();
 
 </script>
+
 </body>
 </html>
