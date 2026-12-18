@@ -273,11 +273,11 @@ html, body {
 <div id="help" class="panel">
   <b>HAND GESTURE CONTROL</b><br>
   <br>
-  <b>पहला हाथ:</b><br>
-  तर्जनी + बीच वाली उँगली मिलाएँ और फिर अलग करें।<br>
+  <b>बायाँ हाथ:</b><br>
+  सभी उँगलियाँ खोलें (open palm) → अगला मॉडल।<br>
   <br>
-  <b>दूसरा हाथ:</b><br>
-  मुट्ठी बंद करें और फिर हथेली खोलें।<br>
+  <b>दायाँ हाथ:</b><br>
+  तर्जनी (index) उँगली को घुमाएँ → 3D मॉडल उसी दिशा में घूमेगा।<br>
   <br>
   <b>Manual:</b> नीचे दिए बटन से भी मॉडल बदलें।
 </div>
@@ -362,8 +362,13 @@ let lastDetectTime = 0;
 
 let lastGestureTime = 0;
 
-let firstGestureArmed = false;
-let secondFistSeen = false;
+/* Left-hand open-palm → NEXT */
+let leftPalmWasClosed = false;
+
+/* Right-hand index-finger rotation */
+let indexControlActive = false;
+let prevIndexAngle = null;      // previous angle of index finger in screen space
+let indexAngleSmoothed = null;  // smoothed angle for stable rotation
 
 let animationStarted = false;
 let loadingStarted = false;
@@ -371,7 +376,11 @@ let isHidden = false;
 
 const GESTURE_COOLDOWN = 900;
 const DETECT_INTERVAL  = 33;   // ~30 fps hand detection
-const BOX_HALF_SIZE    = 1.35; // half of 2.7
+
+/* Rotation tuning */
+const INDEX_ROT_SENSITIVITY = 1.0;   // multiplier on angle delta
+const INDEX_ROT_SMOOTHING   = 0.35;  // 0..1 (higher = more responsive)
+const INDEX_ROT_MAX_STEP    = 0.12;  // rad per frame cap
 
 /* ===============================
    STATUS
@@ -393,44 +402,13 @@ function palmUnit(lm) {
   return Math.max(dist3(lm[0], lm[9]), 0.0001);
 }
 
-function fingerTipGap(lm) {
-  return dist3(lm[8], lm[12]) / palmUnit(lm);
-}
-
 /* Fingers extended check (uses 3D distance from wrist) */
 function fingerExtended(lm, tipIdx, pipIdx) {
   return dist3(lm[tipIdx], lm[0]) > dist3(lm[pipIdx], lm[0]) * 1.20;
 }
 
-/* Index + middle both extended, tips close together */
-function isPinchSpreadArmed(lm) {
-  const idxExt = fingerExtended(lm, 8, 6);
-  const midExt = fingerExtended(lm, 12, 10);
-  return idxExt && midExt && fingerTipGap(lm) < 0.30;
-}
-
-/* Pinch spread released */
-function isPinchSpreadReleased(lm) {
-  const idxExt = fingerExtended(lm, 8, 6);
-  const midExt = fingerExtended(lm, 12, 10);
-  return idxExt && midExt && fingerTipGap(lm) > 0.55;
-}
-
-/* Closed fist: 3+ of the 4 non-thumb fingers folded */
-function isFist(lm) {
-  const tips = [8, 12, 16, 20];
-  const pips = [6, 10, 14, 18];
-  let folded = 0;
-  for (let i = 0; i < tips.length; i++) {
-    if (dist3(lm[tips[i]], lm[0]) < dist3(lm[pips[i]], lm[0]) * 1.10) {
-      folded++;
-    }
-  }
-  return folded >= 3;
-}
-
-/* Open palm: 3+ of the 4 non-thumb fingers extended */
-function isOpenHand(lm) {
+/* Open palm: 4 of 5 fingers extended (thumb optional) */
+function isOpenPalm(lm) {
   const tips = [8, 12, 16, 20];
   const pips = [6, 10, 14, 18];
   let extended = 0;
@@ -439,7 +417,26 @@ function isOpenHand(lm) {
       extended++;
     }
   }
-  return extended >= 3;
+  return extended >= 4;
+}
+
+/* Index finger pointing: index extended, middle+ring+pinky folded */
+function isIndexPointing(lm) {
+  const idxExt  = fingerExtended(lm, 8, 6);
+  const midFold = dist3(lm[12], lm[0]) < dist3(lm[10], lm[0]) * 1.10;
+  const ringFold = dist3(lm[16], lm[0]) < dist3(lm[14], lm[0]) * 1.10;
+  const pinkyFold = dist3(lm[20], lm[0]) < dist3(lm[18], lm[0]) * 1.10;
+  return idxExt && midFold && ringFold && pinkyFold;
+}
+
+/* Screen-space angle of index finger (from MCP to tip), in radians.
+   Uses mirrored x (matches what the user sees on screen). */
+function indexFingerAngle(lm) {
+  const mcp = lm[5];   // index MCP
+  const tip = lm[8];   // index tip
+  const dx = (1 - tip.x) - (1 - mcp.x);  // mirror x
+  const dy = tip.y - mcp.y;
+  return Math.atan2(dy, dx);
 }
 
 /* ===============================
@@ -723,7 +720,10 @@ function drawHandSkeleton(hands) {
 
 /* ===============================
    GESTURE CONTROLLER
-   Sorted left→right on screen (stable)
+
+   - LEFT hand  : open palm  → NEXT model
+   - RIGHT hand : index finger pointing → rotate 3D model
+                  following the index finger angle
 ================================ */
 
 function handleGestures(result) {
@@ -732,61 +732,81 @@ function handleGestures(result) {
   const landmarks = result.landmarks || [];
 
   if (landmarks.length === 0) {
-    firstGestureArmed = false;
-    secondFistSeen = false;
+    leftPalmWasClosed = false;
+    indexControlActive = false;
+    prevIndexAngle = null;
+    indexAngleSmoothed = null;
     return;
   }
 
-  /* Order hands left → right in mirrored view */
+  /* Order hands left → right on screen (mirrored x) */
   const hands = landmarks
-    .map(lm => ({ lm, x: 1 - lm[0].x }))  // mirror x for stable screen-order
+    .map(lm => ({ lm, x: 1 - lm[0].x }))
     .sort((a, b) => a.x - b.x)
     .map(h => h.lm);
 
-  /* --- Hand 1: pinch + spread --- */
-  const first = hands[0];
+  /* ---------------- LEFT HAND : open palm → NEXT ---------------- */
 
-  if (isPinchSpreadArmed(first)) {
-    firstGestureArmed = true;
-  }
+  const left = hands[0];
+  const leftOpen = isOpenPalm(left);
 
-  if (firstGestureArmed && isPinchSpreadReleased(first) &&
-      now - lastGestureTime > GESTURE_COOLDOWN) {
-
-    firstGestureArmed = false;
-    lastGestureTime = now;
-
-    if (activeIndex === -1) {
-      showModel(0);
-    } else {
-      setStatus("मॉडल खुला है। दूसरे हाथ से अगला मॉडल बदलें।");
-    }
-  }
-
-  /* --- Hand 2: fist → open --- */
-  if (hands.length >= 2) {
-
-    const second = hands[1];
-
-    if (isFist(second)) {
-      secondFistSeen = true;
-    }
-
-    if (secondFistSeen && isOpenHand(second) &&
-        now - lastGestureTime > GESTURE_COOLDOWN) {
-
-      secondFistSeen = false;
+  if (leftOpen) {
+    /* Only trigger once per open-palm hold */
+    if (!leftPalmWasClosed && now - lastGestureTime > GESTURE_COOLDOWN) {
       lastGestureTime = now;
+      if (activeIndex === -1) showModel(0);
+      else nextModel();
+    }
+    leftPalmWasClosed = true;
+  } else {
+    /* Reset once hand leaves open-palm pose so next open triggers again */
+    leftPalmWasClosed = false;
+  }
 
-      if (activeIndex === -1) {
-        showModel(0);
-      } else {
-        nextModel();
+  /* ---------------- RIGHT HAND : index finger → rotate ---------------- */
+
+  let right = null;
+
+  if (hands.length >= 2) {
+    right = hands[1];
+  } else if (hands.length === 1 && !isOpenPalm(hands[0])) {
+    /* If only one hand and it's not an open palm, treat it as the right-hand controller */
+    right = hands[0];
+  }
+
+  if (right && isIndexPointing(right) && activeIndex >= 0) {
+
+    const angle = indexFingerAngle(right);
+
+    if (!indexControlActive) {
+      /* Start tracking */
+      indexControlActive = true;
+      prevIndexAngle = angle;
+      indexAngleSmoothed = angle;
+    } else {
+      /* Shortest angular delta (wrap-safe) */
+      let delta = angle - prevIndexAngle;
+      while (delta >  Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+
+      prevIndexAngle = angle;
+
+      /* Clamp per-frame step to avoid jumps */
+      const step = Math.max(-INDEX_ROT_MAX_STEP, Math.min(INDEX_ROT_MAX_STEP, delta));
+      indexAngleSmoothed += (step * INDEX_ROT_SENSITIVITY - indexAngleSmoothed * 0) * INDEX_ROT_SMOOTHING;
+
+      /* Apply rotation to active model.
+         Moving index finger clockwise on screen = rotate model clockwise.
+         We use negative sign because screen Y is down. */
+      if (models[activeIndex]) {
+        models[activeIndex].rotation.y -= step * INDEX_ROT_SENSITIVITY;
       }
     }
 
   } else {
-    secondFistSeen = false;
+    indexControlActive = false;
+    prevIndexAngle = null;
+    indexAngleSmoothed = null;
   }
 }
 
@@ -827,13 +847,13 @@ function renderLoop() {
     }
   }
 
-  /* Static box: gentle tilt only (no y-spin) */
+  /* Static box: gentle tilt only */
   if (modelBox) {
     modelBox.rotation.x = Math.sin(now * 0.00025) * 0.025;
   }
 
-  /* Only the active model spins */
-  if (activeIndex >= 0 && models[activeIndex]) {
+  /* Idle spin ONLY when index-finger control is NOT active */
+  if (!indexControlActive && activeIndex >= 0 && models[activeIndex]) {
     models[activeIndex].rotation.y += 0.004;
   }
 
@@ -860,6 +880,11 @@ document.addEventListener("visibilitychange", () => {
     if (video.play) video.play().catch(() => {});
     lastVideoTime = -1;
     lastDetectTime = 0;
+    /* Reset gesture state on resume */
+    leftPalmWasClosed = false;
+    indexControlActive = false;
+    prevIndexAngle = null;
+    indexAngleSmoothed = null;
   }
 });
 
@@ -938,7 +963,7 @@ async function start() {
 
     setStatus(
       "तैयार! " + loadedCount + "/" + MODEL_FILES.length +
-      " मॉडल लोड हुए। हाथ से कंट्रोल शुरू करें।"
+      " मॉडल लोड हुए। बायाँ हाथ खोलें → NEXT, दायाँ तर्जनी घुमाएँ → रोटेट।"
     );
 
     if (!animationStarted) {
