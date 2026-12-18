@@ -83,14 +83,6 @@ html, body {
 
 #hud b { color: #00ffc3; font-size: 15px; }
 
-#help {
-  top: max(14px, env(safe-area-inset-top));
-  right: max(14px, env(safe-area-inset-right));
-  max-width: 260px;
-}
-
-#help b { color: #00ffc3; font-size: 14px; }
-
 #modelName { color: #00ffc3; font-weight: bold; }
 
 #status {
@@ -191,17 +183,6 @@ html, body {
   }
   #hud b { font-size: 12px; }
 
-  #help {
-    top: auto;
-    bottom: max(120px, calc(env(safe-area-inset-bottom) + 120px));
-    right: max(9px, env(safe-area-inset-right));
-    max-width: 175px;
-    padding: 9px;
-    font-size: 10px;
-    line-height: 1.5;
-  }
-  #help b { font-size: 12px; }
-
   #status {
     bottom: max(65px, calc(env(safe-area-inset-bottom) + 65px));
     font-size: 10px;
@@ -229,11 +210,6 @@ html, body {
 }
 
 @media(max-height:500px) {
-  #help {
-    top: max(10px, env(safe-area-inset-top));
-    bottom: auto;
-    max-width: 200px;
-  }
   #status { bottom: max(55px, calc(env(safe-area-inset-bottom) + 55px)); }
   .controls { bottom: max(8px, calc(env(safe-area-inset-bottom) + 8px)); }
 }
@@ -268,18 +244,6 @@ html, body {
   HANDS: <span id="handsState">0</span><br>
   MODELS: <span id="loadedState">0/6</span><br>
   MODEL: <span id="modelName">कोई नहीं</span>
-</div>
-
-<div id="help" class="panel">
-  <b>HAND GESTURE CONTROL</b><br>
-  <br>
-  <b>बायाँ हाथ:</b><br>
-  सभी उँगलियाँ खोलें (open palm) → अगला मॉडल।<br>
-  <br>
-  <b>दायाँ हाथ:</b><br>
-  तर्जनी (index) उँगली को घुमाएँ → 3D मॉडल उसी दिशा में घूमेगा।<br>
-  <br>
-  <b>Manual:</b> नीचे दिए बटन से भी मॉडल बदलें।
 </div>
 
 <div id="status">कैमरा शुरू करने के लिए START CAMERA दबाएँ</div>
@@ -321,8 +285,6 @@ const nextButton   = document.getElementById("nextButton");
 
 /* ===============================
    MODEL FILES
-   इन 6 GLB फाइलों को index.html
-   के साथ एक ही फोल्डर में रखें।
 ================================ */
 
 const MODEL_FILES = [
@@ -367,20 +329,24 @@ let leftPalmWasClosed = false;
 
 /* Right-hand index-finger rotation */
 let indexControlActive = false;
-let prevIndexAngle = null;      // previous angle of index finger in screen space
-let indexAngleSmoothed = null;  // smoothed angle for stable rotation
+let prevIndexAngle = null;
+let indexAngleSmoothed = null;
 
 let animationStarted = false;
 let loadingStarted = false;
 let isHidden = false;
 
 const GESTURE_COOLDOWN = 900;
-const DETECT_INTERVAL  = 33;   // ~30 fps hand detection
+const DETECT_INTERVAL  = 33;
 
 /* Rotation tuning */
-const INDEX_ROT_SENSITIVITY = 1.0;   // multiplier on angle delta
-const INDEX_ROT_SMOOTHING   = 0.35;  // 0..1 (higher = more responsive)
-const INDEX_ROT_MAX_STEP    = 0.12;  // rad per frame cap
+const INDEX_ROT_SENSITIVITY = 1.0;
+const INDEX_ROT_SMOOTHING   = 0.35;
+const INDEX_ROT_MAX_STEP    = 0.12;
+
+/* Box + model sizing (bigger for visibility) */
+const BOX_SIZE = 3.2;
+const MODEL_FIT = 2.55;   // was 1.72 — models now noticeably larger
 
 /* ===============================
    STATUS
@@ -398,16 +364,10 @@ function dist3(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
-function palmUnit(lm) {
-  return Math.max(dist3(lm[0], lm[9]), 0.0001);
-}
-
-/* Fingers extended check (uses 3D distance from wrist) */
 function fingerExtended(lm, tipIdx, pipIdx) {
   return dist3(lm[tipIdx], lm[0]) > dist3(lm[pipIdx], lm[0]) * 1.20;
 }
 
-/* Open palm: 4 of 5 fingers extended (thumb optional) */
 function isOpenPalm(lm) {
   const tips = [8, 12, 16, 20];
   const pips = [6, 10, 14, 18];
@@ -420,7 +380,6 @@ function isOpenPalm(lm) {
   return extended >= 4;
 }
 
-/* Index finger pointing: index extended, middle+ring+pinky folded */
 function isIndexPointing(lm) {
   const idxExt  = fingerExtended(lm, 8, 6);
   const midFold = dist3(lm[12], lm[0]) < dist3(lm[10], lm[0]) * 1.10;
@@ -429,24 +388,23 @@ function isIndexPointing(lm) {
   return idxExt && midFold && ringFold && pinkyFold;
 }
 
-/* Screen-space angle of index finger (from MCP to tip), in radians.
-   Uses mirrored x (matches what the user sees on screen). */
 function indexFingerAngle(lm) {
-  const mcp = lm[5];   // index MCP
-  const tip = lm[8];   // index tip
-  const dx = (1 - tip.x) - (1 - mcp.x);  // mirror x
+  const mcp = lm[5];
+  const tip = lm[8];
+  const dx = (1 - tip.x) - (1 - mcp.x);
   const dy = tip.y - mcp.y;
   return Math.atan2(dy, dx);
 }
 
 /* ===============================
-   RESPONSIVE CANVAS
+   RESPONSIVE CANVAS + CAMERA
 ================================ */
 
 function resizeCanvases() {
 
   const width  = window.innerWidth;
   const height = window.innerHeight;
+  const aspect = width / height;
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
@@ -459,11 +417,24 @@ function resizeCanvases() {
   if (renderer && camera) {
     renderer.setPixelRatio(dpr);
     renderer.setSize(width, height);
-    camera.aspect = width / height;
-    camera.position.z =
-      width / height < 0.65 ? 8.3 :
-      width / height < 1    ? 7.2 : 6.2;
+    camera.aspect = aspect;
+
+    /* Pull camera back on narrow phones so the bigger box fits fully */
+    if (aspect < 0.65) {
+      camera.position.z = 10.2;
+    } else if (aspect < 1) {
+      camera.position.z = 8.6;
+    } else {
+      camera.position.z = 7.2;
+    }
+
     camera.updateProjectionMatrix();
+
+    /* Scale the wireframe box responsively too */
+    if (modelBox) {
+      const boxScale = aspect < 0.65 ? 0.82 : aspect < 1 ? 0.92 : 1.0;
+      modelBox.scale.setScalar(boxScale);
+    }
   }
 }
 
@@ -513,7 +484,7 @@ function initThree() {
   fillLight.position.set(-4, 1, 3);
   scene.add(fillLight);
 
-  const rimLight = new THREE.PointLight(0x00ffc3, 1.8, 12);
+  const rimLight = new THREE.PointLight(0x00ffc3, 1.8, 14);
   rimLight.position.set(0, 3, -2);
   scene.add(rimLight);
 
@@ -521,7 +492,7 @@ function initThree() {
   modelBox = new THREE.Group();
   scene.add(modelBox);
 
-  const boxGeometry = new THREE.BoxGeometry(2.7, 2.7, 2.7);
+  const boxGeometry = new THREE.BoxGeometry(BOX_SIZE, BOX_SIZE, BOX_SIZE);
   const boxEdges    = new THREE.EdgesGeometry(boxGeometry);
 
   const boxLines = new THREE.LineSegments(
@@ -535,7 +506,7 @@ function initThree() {
   modelBox.add(boxLines);
 
   const innerFrame = new THREE.Mesh(
-    new THREE.BoxGeometry(2.68, 2.68, 2.68),
+    new THREE.BoxGeometry(BOX_SIZE - 0.02, BOX_SIZE - 0.02, BOX_SIZE - 0.02),
     new THREE.MeshBasicMaterial({
       color: 0x00ffc3,
       transparent: true,
@@ -581,7 +552,7 @@ function loadModels() {
             root.position.sub(center);
 
             const maxDimension = Math.max(size.x, size.y, size.z, 0.0001);
-            const fitScale = 1.72 / maxDimension;
+            const fitScale = MODEL_FIT / maxDimension;
 
             root.scale.setScalar(fitScale);
             root.visible = false;
@@ -720,10 +691,6 @@ function drawHandSkeleton(hands) {
 
 /* ===============================
    GESTURE CONTROLLER
-
-   - LEFT hand  : open palm  → NEXT model
-   - RIGHT hand : index finger pointing → rotate 3D model
-                  following the index finger angle
 ================================ */
 
 function handleGestures(result) {
@@ -739,19 +706,16 @@ function handleGestures(result) {
     return;
   }
 
-  /* Order hands left → right on screen (mirrored x) */
   const hands = landmarks
     .map(lm => ({ lm, x: 1 - lm[0].x }))
     .sort((a, b) => a.x - b.x)
     .map(h => h.lm);
 
-  /* ---------------- LEFT HAND : open palm → NEXT ---------------- */
-
+  /* LEFT HAND : open palm → NEXT */
   const left = hands[0];
   const leftOpen = isOpenPalm(left);
 
   if (leftOpen) {
-    /* Only trigger once per open-palm hold */
     if (!leftPalmWasClosed && now - lastGestureTime > GESTURE_COOLDOWN) {
       lastGestureTime = now;
       if (activeIndex === -1) showModel(0);
@@ -759,18 +723,15 @@ function handleGestures(result) {
     }
     leftPalmWasClosed = true;
   } else {
-    /* Reset once hand leaves open-palm pose so next open triggers again */
     leftPalmWasClosed = false;
   }
 
-  /* ---------------- RIGHT HAND : index finger → rotate ---------------- */
-
+  /* RIGHT HAND : index finger → rotate */
   let right = null;
 
   if (hands.length >= 2) {
     right = hands[1];
   } else if (hands.length === 1 && !isOpenPalm(hands[0])) {
-    /* If only one hand and it's not an open palm, treat it as the right-hand controller */
     right = hands[0];
   }
 
@@ -779,25 +740,19 @@ function handleGestures(result) {
     const angle = indexFingerAngle(right);
 
     if (!indexControlActive) {
-      /* Start tracking */
       indexControlActive = true;
       prevIndexAngle = angle;
       indexAngleSmoothed = angle;
     } else {
-      /* Shortest angular delta (wrap-safe) */
       let delta = angle - prevIndexAngle;
       while (delta >  Math.PI) delta -= Math.PI * 2;
       while (delta < -Math.PI) delta += Math.PI * 2;
 
       prevIndexAngle = angle;
 
-      /* Clamp per-frame step to avoid jumps */
       const step = Math.max(-INDEX_ROT_MAX_STEP, Math.min(INDEX_ROT_MAX_STEP, delta));
       indexAngleSmoothed += (step * INDEX_ROT_SENSITIVITY - indexAngleSmoothed * 0) * INDEX_ROT_SMOOTHING;
 
-      /* Apply rotation to active model.
-         Moving index finger clockwise on screen = rotate model clockwise.
-         We use negative sign because screen Y is down. */
       if (models[activeIndex]) {
         models[activeIndex].rotation.y -= step * INDEX_ROT_SENSITIVITY;
       }
@@ -822,7 +777,6 @@ function renderLoop() {
 
   if (!renderer || !scene || !camera) return;
 
-  /* Throttled hand detection (~30fps) */
   const now = performance.now();
 
   if (landmarker &&
@@ -847,12 +801,10 @@ function renderLoop() {
     }
   }
 
-  /* Static box: gentle tilt only */
   if (modelBox) {
     modelBox.rotation.x = Math.sin(now * 0.00025) * 0.025;
   }
 
-  /* Idle spin ONLY when index-finger control is NOT active */
   if (!indexControlActive && activeIndex >= 0 && models[activeIndex]) {
     models[activeIndex].rotation.y += 0.004;
   }
@@ -880,7 +832,6 @@ document.addEventListener("visibilitychange", () => {
     if (video.play) video.play().catch(() => {});
     lastVideoTime = -1;
     lastDetectTime = 0;
-    /* Reset gesture state on resume */
     leftPalmWasClosed = false;
     indexControlActive = false;
     prevIndexAngle = null;
@@ -963,7 +914,7 @@ async function start() {
 
     setStatus(
       "तैयार! " + loadedCount + "/" + MODEL_FILES.length +
-      " मॉडल लोड हुए। बायाँ हाथ खोलें → NEXT, दायाँ तर्जनी घुमाएँ → रोटेट।"
+      " मॉडल लोड हुए।"
     );
 
     if (!animationStarted) {
