@@ -349,15 +349,16 @@ const BOX_SIZE = 3.2;
 const MODEL_FIT = 2.55;
 
 /* ===============================
-   SMOKE / DISSOLVE TRANSITION
+   GENIE SMOKE TRANSITION
 ================================ */
 
-const TRANSITION_DURATION = 650;   // ms per phase (out + in)
-const SMOKE_PARTICLES     = 260;   // particle count for smoke puff
+const TRANSITION_DURATION = 750;   // ms per phase
+const SMOKE_PARTICLES     = 320;   // particle count per puff
 
-let transitionState = null; // { phase:'out'|'in', start, fromIdx, toIdx }
+let transitionState = null;
 
-/* Shared smoke texture (soft radial dot) */
+/* ---- Per-particle COLOR smoke texture ---- */
+/* Using vertex colors so each particle can have its own color. */
 let smokeTexture = null;
 
 function makeSmokeTexture() {
@@ -366,10 +367,11 @@ function makeSmokeTexture() {
   const c = document.createElement("canvas");
   c.width = c.height = size;
   const ctx = c.getContext("2d");
+  /* white dot → tinted by vertex color */
   const g = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
-  g.addColorStop(0.0, "rgba(180,255,235,0.95)");
-  g.addColorStop(0.35, "rgba(0,255,195,0.55)");
-  g.addColorStop(1.0, "rgba(0,255,195,0)");
+  g.addColorStop(0.0, "rgba(255,255,255,1)");
+  g.addColorStop(0.35, "rgba(255,255,255,0.6)");
+  g.addColorStop(1.0, "rgba(255,255,255,0)");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, size, size);
   smokeTexture = new THREE.CanvasTexture(c);
@@ -377,18 +379,39 @@ function makeSmokeTexture() {
   return smokeTexture;
 }
 
-/* Spawn a smoke puff at box center; returns Points object */
-function spawnSmokePuff() {
+/* Palette helpers */
+const RED_BLUE_PALETTE = [
+  new THREE.Color(0xff2a2a), // red
+  new THREE.Color(0xff4040), // red-orange
+  new THREE.Color(0x2a6bff), // blue
+  new THREE.Color(0x3d8bff), // light blue
+  new THREE.Color(0x6a3dff)  // blue-purple
+];
+
+const COLORFUL_PALETTE = [
+  new THREE.Color(0xff2a2a), // red
+  new THREE.Color(0xff7a2a), // orange
+  new THREE.Color(0xffd42a), // gold
+  new THREE.Color(0x2aff6b), // green
+  new THREE.Color(0x2a6bff), // blue
+  new THREE.Color(0x8a2aff), // purple
+  new THREE.Color(0xff2ad4)  // pink/magenta
+];
+
+/* Spawn a smoke puff; mode = 'genie' (red/blue) or 'colorful' */
+function spawnSmokePuff(mode) {
 
   const count = SMOKE_PARTICLES;
-  const positions = new Float32Array(count * 3);
+  const positions  = new Float32Array(count * 3);
   const velocities = new Float32Array(count * 3);
-  const sizes = new Float32Array(count);
+  const sizes      = new Float32Array(count);
+  const colors     = new Float32Array(count * 3);
 
-  const R = BOX_SIZE * 0.28; // initial spread radius inside box
+  const palette = mode === "genie" ? RED_BLUE_PALETTE : COLORFUL_PALETTE;
+
+  const R = BOX_SIZE * 0.30;
 
   for (let i = 0; i < count; i++) {
-    // random point in sphere
     const u = Math.random();
     const v = Math.random();
     const theta = 2 * Math.PI * u;
@@ -403,53 +426,72 @@ function spawnSmokePuff() {
     positions[i*3+1] = y;
     positions[i*3+2] = z;
 
-    // outward velocity + slight upward drift
     const len = Math.hypot(x, y, z) || 1;
-    const speed = 1.2 + Math.random() * 2.4;
+    const speed = 1.4 + Math.random() * 2.8;
     velocities[i*3+0] = (x / len) * speed;
-    velocities[i*3+1] = (y / len) * speed + 0.8 + Math.random() * 0.6;
+    velocities[i*3+1] = (y / len) * speed + 1.0 + Math.random() * 0.8;
     velocities[i*3+2] = (z / len) * speed;
 
-    sizes[i] = 0.18 + Math.random() * 0.28;
+    sizes[i] = 0.22 + Math.random() * 0.34;
+
+    /* Pick a color from the palette */
+    const col = palette[(Math.random() * palette.length) | 0];
+    colors[i*3+0] = col.r;
+    colors[i*3+1] = col.g;
+    colors[i*3+2] = col.b;
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geo.setAttribute("size", new THREE.BufferAttribute(sizes, 1));
+  geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
 
   const mat = new THREE.PointsMaterial({
     map: makeSmokeTexture(),
-    color: 0x9bffe6,
+    vertexColors: true,
     transparent: true,
     opacity: 0.0,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    sizeAttenuation: true
+    sizeAttenuation: true,
+    size: 0.4
   });
 
   const points = new THREE.Points(geo, mat);
   points.userData = {
     velocities,
     age: 0,
-    lifetime: TRANSITION_DURATION / 1000
+    lifetime: TRANSITION_DURATION / 1000,
+    mode
   };
 
   scene.add(points);
   return points;
 }
 
-/* Fade a model to smoke (invisible) or from smoke (visible) */
+/* Start the whole switch transition */
 function beginTransition(fromIdx, toIdx) {
   transitionState = {
-    phase: "out",
+    phase: "out",           // OUT = disappearing (colorful smoke)
     start: performance.now(),
     fromIdx,
     toIdx,
-    smoke: spawnSmokePuff()
+    smoke: spawnSmokePuff("colorful")  // colorful dissolve
   };
 }
 
-/* Animate transition every frame; returns true while active */
+/* First-time appearance (no old model) → genie red/blue smoke in */
+function beginFirstAppearance(idx) {
+  transitionState = {
+    phase: "in",
+    start: performance.now(),
+    fromIdx: -1,
+    toIdx: idx,
+    smoke: spawnSmokePuff("genie")
+  };
+}
+
+/* Animate transition; returns true while active */
 function updateTransition(now) {
 
   if (!transitionState) return false;
@@ -457,7 +499,7 @@ function updateTransition(now) {
   const t = (now - transitionState.start) / TRANSITION_DURATION;
   const smoke = transitionState.smoke;
 
-  // Update smoke particles always
+  /* ---- Update smoke particles ---- */
   if (smoke) {
     const dt = Math.min(0.05, (now - (smoke.userData.lastT ?? now)) / 1000);
     smoke.userData.lastT = now;
@@ -469,7 +511,6 @@ function updateTransition(now) {
       pos.array[i*3+0] += vel[i*3+0] * dt;
       pos.array[i*3+1] += vel[i*3+1] * dt;
       pos.array[i*3+2] += vel[i*3+2] * dt;
-      // slow drift outward
       vel[i*3+0] *= 0.985;
       vel[i*3+1] *= 0.985;
       vel[i*3+2] *= 0.985;
@@ -477,54 +518,57 @@ function updateTransition(now) {
     pos.needsUpdate = true;
 
     const lifeFrac = Math.min(1, smoke.userData.age / smoke.userData.lifetime);
-    // fade in quickly, fade out to end
     const op = Math.sin(Math.PI * lifeFrac); // 0 → 1 → 0
-    smoke.material.opacity = op * 0.85;
-    smoke.material.size = 0.35 + lifeFrac * 0.6;
+    smoke.material.opacity = op * 0.95;
+    smoke.material.size = 0.35 + lifeFrac * 0.7;
   }
 
-  /* ---- PHASE OUT ---- */
+  /* ---- PHASE OUT : old model dissolves into COLORFUL smoke ---- */
   if (transitionState.phase === "out") {
 
     const from = models[transitionState.fromIdx];
     if (from) {
-      // dissolve: scale up slightly + fade (opacity via material)
-      setModelOpacity(from, 1 - Math.min(1, t));
+      setModelOpacity(from, Math.max(0, 1 - t));
+      // slight expand as it dissolves
+      from.scale.setScalar(from.userData.baseScale * (1 + t * 0.12));
       from.visible = t < 1;
     }
 
     if (t >= 1) {
       if (from) {
         from.visible = false;
-        setModelOpacity(from, 1); // restore for next time
+        setModelOpacity(from, 1);
+        from.scale.setScalar(from.userData.baseScale);
       }
-      // switch to IN phase
+      /* Switch to IN phase with GENIE red/blue smoke */
       transitionState.phase = "in";
       transitionState.start = performance.now();
-      // remove old smoke, spawn new puff for the incoming model
+
       if (transitionState.smoke) {
         scene.remove(transitionState.smoke);
         transitionState.smoke.geometry.dispose();
         transitionState.smoke.material.dispose();
       }
-      transitionState.smoke = spawnSmokePuff();
+      transitionState.smoke = spawnSmokePuff("genie");
     }
 
-  /* ---- PHASE IN ---- */
+  /* ---- PHASE IN : new model materializes from GENIE red/blue smoke ---- */
   } else if (transitionState.phase === "in") {
 
     const to = models[transitionState.toIdx];
     if (to) {
       to.visible = true;
       setModelOpacity(to, Math.min(1, t));
+      // shrink in from slightly bigger
+      to.scale.setScalar(to.userData.baseScale * (1.15 - t * 0.15));
     }
 
     if (t >= 1) {
       if (to) {
         setModelOpacity(to, 1);
         to.visible = true;
+        to.scale.setScalar(to.userData.baseScale);
       }
-      // cleanup
       if (transitionState.smoke) {
         scene.remove(transitionState.smoke);
         transitionState.smoke.geometry.dispose();
@@ -766,6 +810,7 @@ function loadModels() {
             const fitScale = MODEL_FIT / maxDimension;
 
             root.scale.setScalar(fitScale);
+            root.userData.baseScale = fitScale;
             root.visible = false;
 
             modelBox.add(root);
@@ -813,34 +858,44 @@ function showModel(index) {
     return false;
   }
 
-  // If a transition is already running, finish it instantly
+  /* If a transition is already running, finish it instantly */
   if (transitionState) {
     if (transitionState.smoke) {
       scene.remove(transitionState.smoke);
       transitionState.smoke.geometry.dispose();
       transitionState.smoke.material.dispose();
     }
+    if (transitionState.fromIdx >= 0 && models[transitionState.fromIdx]) {
+      const fm = models[transitionState.fromIdx];
+      fm.visible = false;
+      setModelOpacity(fm, 1);
+      fm.scale.setScalar(fm.userData.baseScale);
+    }
+    if (transitionState.toIdx >= 0 && models[transitionState.toIdx]) {
+      const tm = models[transitionState.toIdx];
+      tm.visible = true;
+      setModelOpacity(tm, 1);
+      tm.scale.setScalar(tm.userData.baseScale);
+    }
     transitionState = null;
   }
 
-  const prevIdx = activeIndex;
-
-  // First model (nothing currently visible) → just show with fade-in
-  if (prevIdx === -1 || !models[prevIdx]) {
+  /* First ever model (nothing visible yet) → genie red/blue smoke IN */
+  if (activeIndex === -1) {
     activeIndex = index;
     models.forEach((m, i) => {
       if (m) {
-        m.visible = (i === activeIndex);
-        setModelOpacity(m, i === activeIndex ? 1 : 1);
+        m.visible = false;
+        setModelOpacity(m, 1);
+        m.scale.setScalar(m.userData.baseScale);
       }
     });
-    modelName.textContent = MODEL_LABELS[index];
-    setStatus("3D मॉडल खुला: " + MODEL_LABELS[index]);
+    beginFirstAppearance(index);
     return true;
   }
 
-  // Normal switch → smoke transition
-  beginTransition(prevIdx, index);
+  /* Normal switch → colorful OUT then genie IN */
+  beginTransition(activeIndex, index);
   return true;
 }
 
