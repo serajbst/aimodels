@@ -344,9 +344,222 @@ const INDEX_ROT_SENSITIVITY = 1.0;
 const INDEX_ROT_SMOOTHING   = 0.35;
 const INDEX_ROT_MAX_STEP    = 0.12;
 
-/* Box + model sizing (bigger for visibility) */
+/* Box + model sizing */
 const BOX_SIZE = 3.2;
-const MODEL_FIT = 2.55;   // was 1.72 — models now noticeably larger
+const MODEL_FIT = 2.55;
+
+/* ===============================
+   SMOKE / DISSOLVE TRANSITION
+================================ */
+
+const TRANSITION_DURATION = 650;   // ms per phase (out + in)
+const SMOKE_PARTICLES     = 260;   // particle count for smoke puff
+
+let transitionState = null; // { phase:'out'|'in', start, fromIdx, toIdx }
+
+/* Shared smoke texture (soft radial dot) */
+let smokeTexture = null;
+
+function makeSmokeTexture() {
+  if (smokeTexture) return smokeTexture;
+  const size = 64;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(size/2, size/2, 0, size/2, size/2, size/2);
+  g.addColorStop(0.0, "rgba(180,255,235,0.95)");
+  g.addColorStop(0.35, "rgba(0,255,195,0.55)");
+  g.addColorStop(1.0, "rgba(0,255,195,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  smokeTexture = new THREE.CanvasTexture(c);
+  smokeTexture.colorSpace = THREE.SRGBColorSpace;
+  return smokeTexture;
+}
+
+/* Spawn a smoke puff at box center; returns Points object */
+function spawnSmokePuff() {
+
+  const count = SMOKE_PARTICLES;
+  const positions = new Float32Array(count * 3);
+  const velocities = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+
+  const R = BOX_SIZE * 0.28; // initial spread radius inside box
+
+  for (let i = 0; i < count; i++) {
+    // random point in sphere
+    const u = Math.random();
+    const v = Math.random();
+    const theta = 2 * Math.PI * u;
+    const phi = Math.acos(2 * v - 1);
+    const r = R * Math.cbrt(Math.random());
+
+    const x = r * Math.sin(phi) * Math.cos(theta);
+    const y = r * Math.sin(phi) * Math.sin(theta);
+    const z = r * Math.cos(phi);
+
+    positions[i*3+0] = x;
+    positions[i*3+1] = y;
+    positions[i*3+2] = z;
+
+    // outward velocity + slight upward drift
+    const len = Math.hypot(x, y, z) || 1;
+    const speed = 1.2 + Math.random() * 2.4;
+    velocities[i*3+0] = (x / len) * speed;
+    velocities[i*3+1] = (y / len) * speed + 0.8 + Math.random() * 0.6;
+    velocities[i*3+2] = (z / len) * speed;
+
+    sizes[i] = 0.18 + Math.random() * 0.28;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("size", new THREE.BufferAttribute(sizes, 1));
+
+  const mat = new THREE.PointsMaterial({
+    map: makeSmokeTexture(),
+    color: 0x9bffe6,
+    transparent: true,
+    opacity: 0.0,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    sizeAttenuation: true
+  });
+
+  const points = new THREE.Points(geo, mat);
+  points.userData = {
+    velocities,
+    age: 0,
+    lifetime: TRANSITION_DURATION / 1000
+  };
+
+  scene.add(points);
+  return points;
+}
+
+/* Fade a model to smoke (invisible) or from smoke (visible) */
+function beginTransition(fromIdx, toIdx) {
+  transitionState = {
+    phase: "out",
+    start: performance.now(),
+    fromIdx,
+    toIdx,
+    smoke: spawnSmokePuff()
+  };
+}
+
+/* Animate transition every frame; returns true while active */
+function updateTransition(now) {
+
+  if (!transitionState) return false;
+
+  const t = (now - transitionState.start) / TRANSITION_DURATION;
+  const smoke = transitionState.smoke;
+
+  // Update smoke particles always
+  if (smoke) {
+    const dt = Math.min(0.05, (now - (smoke.userData.lastT ?? now)) / 1000);
+    smoke.userData.lastT = now;
+    smoke.userData.age += dt;
+
+    const pos = smoke.geometry.attributes.position;
+    const vel = smoke.userData.velocities;
+    for (let i = 0; i < pos.count; i++) {
+      pos.array[i*3+0] += vel[i*3+0] * dt;
+      pos.array[i*3+1] += vel[i*3+1] * dt;
+      pos.array[i*3+2] += vel[i*3+2] * dt;
+      // slow drift outward
+      vel[i*3+0] *= 0.985;
+      vel[i*3+1] *= 0.985;
+      vel[i*3+2] *= 0.985;
+    }
+    pos.needsUpdate = true;
+
+    const lifeFrac = Math.min(1, smoke.userData.age / smoke.userData.lifetime);
+    // fade in quickly, fade out to end
+    const op = Math.sin(Math.PI * lifeFrac); // 0 → 1 → 0
+    smoke.material.opacity = op * 0.85;
+    smoke.material.size = 0.35 + lifeFrac * 0.6;
+  }
+
+  /* ---- PHASE OUT ---- */
+  if (transitionState.phase === "out") {
+
+    const from = models[transitionState.fromIdx];
+    if (from) {
+      // dissolve: scale up slightly + fade (opacity via material)
+      setModelOpacity(from, 1 - Math.min(1, t));
+      from.visible = t < 1;
+    }
+
+    if (t >= 1) {
+      if (from) {
+        from.visible = false;
+        setModelOpacity(from, 1); // restore for next time
+      }
+      // switch to IN phase
+      transitionState.phase = "in";
+      transitionState.start = performance.now();
+      // remove old smoke, spawn new puff for the incoming model
+      if (transitionState.smoke) {
+        scene.remove(transitionState.smoke);
+        transitionState.smoke.geometry.dispose();
+        transitionState.smoke.material.dispose();
+      }
+      transitionState.smoke = spawnSmokePuff();
+    }
+
+  /* ---- PHASE IN ---- */
+  } else if (transitionState.phase === "in") {
+
+    const to = models[transitionState.toIdx];
+    if (to) {
+      to.visible = true;
+      setModelOpacity(to, Math.min(1, t));
+    }
+
+    if (t >= 1) {
+      if (to) {
+        setModelOpacity(to, 1);
+        to.visible = true;
+      }
+      // cleanup
+      if (transitionState.smoke) {
+        scene.remove(transitionState.smoke);
+        transitionState.smoke.geometry.dispose();
+        transitionState.smoke.material.dispose();
+      }
+      activeIndex = transitionState.toIdx;
+      modelName.textContent = MODEL_LABELS[activeIndex];
+      setStatus("3D मॉडल खुला: " + MODEL_LABELS[activeIndex]);
+      transitionState = null;
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/* Set opacity for all materials in a model (recursively) */
+function setModelOpacity(root, opacity) {
+  root.traverse((obj) => {
+    if (obj.isMesh) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((m) => {
+        if (!m) return;
+        if (m.userData.origTransparent === undefined) {
+          m.userData.origTransparent = m.transparent;
+          m.userData.origOpacity = m.opacity;
+        }
+        m.transparent = true;
+        m.opacity = opacity;
+        m.depthWrite = opacity > 0.5;
+        m.needsUpdate = true;
+      });
+    }
+  });
+}
 
 /* ===============================
    STATUS
@@ -419,7 +632,6 @@ function resizeCanvases() {
     renderer.setSize(width, height);
     camera.aspect = aspect;
 
-    /* Pull camera back on narrow phones so the bigger box fits fully */
     if (aspect < 0.65) {
       camera.position.z = 10.2;
     } else if (aspect < 1) {
@@ -430,7 +642,6 @@ function resizeCanvases() {
 
     camera.updateProjectionMatrix();
 
-    /* Scale the wireframe box responsively too */
     if (modelBox) {
       const boxScale = aspect < 0.65 ? 0.82 : aspect < 1 ? 0.92 : 1.0;
       modelBox.scale.setScalar(boxScale);
@@ -602,18 +813,40 @@ function showModel(index) {
     return false;
   }
 
-  activeIndex = index;
+  // If a transition is already running, finish it instantly
+  if (transitionState) {
+    if (transitionState.smoke) {
+      scene.remove(transitionState.smoke);
+      transitionState.smoke.geometry.dispose();
+      transitionState.smoke.material.dispose();
+    }
+    transitionState = null;
+  }
 
-  models.forEach((m, i) => {
-    if (m) m.visible = (i === activeIndex);
-  });
+  const prevIdx = activeIndex;
 
-  modelName.textContent = MODEL_LABELS[index];
-  setStatus("3D मॉडल खुला: " + MODEL_LABELS[index]);
+  // First model (nothing currently visible) → just show with fade-in
+  if (prevIdx === -1 || !models[prevIdx]) {
+    activeIndex = index;
+    models.forEach((m, i) => {
+      if (m) {
+        m.visible = (i === activeIndex);
+        setModelOpacity(m, i === activeIndex ? 1 : 1);
+      }
+    });
+    modelName.textContent = MODEL_LABELS[index];
+    setStatus("3D मॉडल खुला: " + MODEL_LABELS[index]);
+    return true;
+  }
+
+  // Normal switch → smoke transition
+  beginTransition(prevIdx, index);
   return true;
 }
 
 function nextModel() {
+
+  if (transitionState) return;
 
   if (!models.some(Boolean)) {
     setStatus("अभी कोई मॉडल लोड नहीं हुआ है।");
@@ -627,6 +860,8 @@ function nextModel() {
 }
 
 function previousModel() {
+
+  if (transitionState) return;
 
   if (!models.some(Boolean)) {
     setStatus("अभी कोई मॉडल लोड नहीं हुआ है।");
@@ -719,7 +954,7 @@ function handleGestures(result) {
     if (!leftPalmWasClosed && now - lastGestureTime > GESTURE_COOLDOWN) {
       lastGestureTime = now;
       if (activeIndex === -1) showModel(0);
-      else nextModel();
+      else if (!transitionState) nextModel();
     }
     leftPalmWasClosed = true;
   } else {
@@ -735,7 +970,7 @@ function handleGestures(result) {
     right = hands[0];
   }
 
-  if (right && isIndexPointing(right) && activeIndex >= 0) {
+  if (right && isIndexPointing(right) && activeIndex >= 0 && !transitionState) {
 
     const angle = indexFingerAngle(right);
 
@@ -779,6 +1014,9 @@ function renderLoop() {
 
   const now = performance.now();
 
+  /* Update smoke transition first */
+  const inTransition = updateTransition(now);
+
   if (landmarker &&
       video.readyState >= 2 &&
       video.currentTime !== lastVideoTime &&
@@ -805,7 +1043,7 @@ function renderLoop() {
     modelBox.rotation.x = Math.sin(now * 0.00025) * 0.025;
   }
 
-  if (!indexControlActive && activeIndex >= 0 && models[activeIndex]) {
+  if (!indexControlActive && activeIndex >= 0 && models[activeIndex] && !inTransition) {
     models[activeIndex].rotation.y += 0.004;
   }
 
